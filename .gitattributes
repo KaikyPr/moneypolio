@@ -1,0 +1,15 @@
+# Default: Git detects which files are text and stores them with LF.
+# eol=lf also forces LF in the working tree, on any OS (overrides core.autocrlf).
+* text=auto eol=lf
+
+# Windows scripts (e.g. mvnw.cmd) need CRLF to run correctly in cmd.exe.
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# Maven Wrapper shell script: must always be LF.
+# With CRLF it fails on Linux/CI with "/usr/bin/env: 'sh\r'".
+mvnw text eol=lf
+
+# JAR files (e.g. .mvn/wrapper/maven-wrapper.jar) are binary:
+# no line ending conversion and no text diff.
+*.jar binary
