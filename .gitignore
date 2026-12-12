@@ -1,5 +1,43 @@
-.idea/
+### Maven ###
+HELP.md
+target/
+!**/src/main/**/target/
+!**/src/test/**/target/
+# The wrapper uses distributionType=only-script, so this jar is never needed in the repo
+.mvn/wrapper/maven-wrapper.jar
+
+### Environment variables and secrets ###
 .env
 .env.*
 !.env.example
+
+### Claude Code ###
 .claude/settings.local.json
+
+### IntelliJ IDEA ###
+.idea/
+*.iws
+*.iml
+*.ipr
+
+### STS / Eclipse ###
+.apt_generated
+.classpath
+.factorypath
+.project
+.settings
+.springBeans
+.sts4-cache
+
+### NetBeans ###
+/nbproject/private/
+/nbbuild/
+/dist/
+/nbdist/
+/.nb-gradle/
+build/
+!**/src/main/**/build/
+!**/src/test/**/build/
+
+### VS Code ###
+.vscode/
