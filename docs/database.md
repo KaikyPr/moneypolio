@@ -147,3 +147,18 @@ Toda constraint e todo índice têm nome explícito, no padrão `prefixo_tabela_
 | `idx_`  | Índice                  | `idx_transactions_user_id_date`   |
 
 Na chave primária, o nome leva só a tabela (`pk_users`). Num `CHECK`, o nome pode acrescentar o que a regra exige, como em `ck_transactions_amount_positive`.
+
+## 8. Mapeamento JPA
+
+As entities do pacote `entity` usam estes tipos Java para as colunas do banco:
+
+| Tipo SQL                               | Tipo Java         |
+| -------------------------------------- | ----------------- |
+| `BIGINT GENERATED ALWAYS AS IDENTITY`  | `Long`            |
+| `VARCHAR`                              | `String`          |
+| `NUMERIC(12,2)`                        | `BigDecimal`      |
+| `DATE`                                 | `LocalDate`       |
+| `TIMESTAMP WITH TIME ZONE`             | `Instant`         |
+| `type` (`categories` e `transactions`) | `TransactionType` |
+
+`created_at` é somente leitura na aplicação: o banco preenche o valor com `DEFAULT now()`, e ele só aparece depois que a entity é recarregada do banco.

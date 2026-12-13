@@ -32,7 +32,7 @@ O esqueleto do projeto Spring Boot foi criado (Fase 3, primeira tarefa):
 - Dependências: Spring Web, Spring Data JPA, Validation, PostgreSQL Driver e Flyway. Segurança fica para a Fase 5.
 - Conexão com o banco `moneypolio` configurada por variáveis de ambiente, lidas do arquivo `.env` (modelo em `.env.example`).
 
-Existe a migration V1 (V1__create_initial_schema.sql), que cria as tabelas users, categories e transactions conforme o docs/database.md. Ainda não existem entities, repositories, controllers nem endpoints. A próxima migration é a V2.
+Existe a migration V1 (`V1__create_initial_schema.sql`), que cria as tabelas `users`, `categories` e `transactions` conforme o [docs/database.md](docs/database.md). As entities JPA `User`, `Category` e `Transaction` e o enum `TransactionType` estão no pacote `entity`, com testes de persistência (`@DataJpaTest`). Ainda não existem repositories, services, DTOs, controllers nem endpoints. A próxima migration é a V2.
 
 Não crie esses arquivos sem uma tarefa explícita pedindo isso.
 
@@ -45,6 +45,7 @@ Pré-requisitos: JDK 25, PostgreSQL 18 rodando e um arquivo `.env` na raiz, cria
 | Ver as versões do Maven e do Java | `./mvnw -v` | `.\mvnw -v` |
 | Rodar a aplicação | `./mvnw spring-boot:run` | `.\mvnw spring-boot:run` |
 | Rodar os testes | `./mvnw test` | `.\mvnw test` |
+| Rodar um único teste | `./mvnw test -Dtest=UserPersistenceTest` | `.\mvnw test -Dtest=UserPersistenceTest` |
 | Gerar o build | `./mvnw clean package` | `.\mvnw clean package` |
 
 Até a Fase 6, os testes precisam do PostgreSQL ligado.
@@ -85,6 +86,16 @@ Regras:
 - Uma migration já aplicada nunca é editada. Toda mudança no schema é feita numa nova migration, com o próximo número livre, reservado pelo Arquiteto na tarefa.
 - Toda consulta a dados financeiros filtra pelo usuário autenticado. O id do usuário vem do token, nunca do corpo da requisição.
 - O modelo de dados está em [docs/database.md](docs/database.md) e deve ser seguido.
+
+### Convenções das entities
+
+- Anotações nos campos; campos `private`; nem a classe nem os campos são `final`.
+- Construtor sem argumentos `protected` + construtor público com os campos obrigatórios.
+- Sem setter para `id`, `createdAt` e o usuário dono do registro.
+- Relacionamentos só com `@ManyToOne(fetch = LAZY)`; sem `@OneToMany` no MVP.
+- Enums com `@Enumerated(EnumType.STRING)`. Datas e horas com fuso em `Instant`; datas sem hora em `LocalDate`.
+- Sem `equals`, `hashCode`, `toString` nem Lombok. Bean Validation fica nos DTOs, não nas entities.
+- `@Column` espelha o SQL (`nullable`, `length`, `precision`). O `validate` não confere esses atributos, então a revisão confere.
 
 ## 6. Roadmap
 
