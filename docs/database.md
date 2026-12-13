@@ -58,24 +58,24 @@ O diagrama mostra apenas os tipos básicos. Os tamanhos, a precisão e as restri
 ### 3.1. `users`
 
 
-| Coluna          | Tipo                                  | Restrições           | Descrição                                    |
-| --------------- | ------------------------------------- | -------------------- | -------------------------------------------- |
-| `id`            | `BIGINT GENERATED ALWAYS AS IDENTITY` | `PRIMARY KEY`        | Identificador do usuário, gerado pelo banco. |
-| `name`          | `VARCHAR(100)`                        | `NOT NULL`           | Nome do usuário.                             |
-| `email`         | `VARCHAR(255)`                        | `NOT NULL`, `UNIQUE` | E-mail do usuário. Não pode se repetir.      |
-| `password_hash` | `VARCHAR(255)`                        | `NOT NULL`           | Hash da senha. A senha nunca é guardada.     |
-| `created_at`    | `TIMESTAMP WITH TIME ZONE`            | `NOT NULL`           | Data e hora de criação do registro.          |
+| Coluna          | Tipo                                  | Restrições                  | Descrição                                    |
+| --------------- | ------------------------------------- | --------------------------- | -------------------------------------------- |
+| `id`            | `BIGINT GENERATED ALWAYS AS IDENTITY` | `PRIMARY KEY`               | Identificador do usuário, gerado pelo banco. |
+| `name`          | `VARCHAR(100)`                        | `NOT NULL`                  | Nome do usuário.                             |
+| `email`         | `VARCHAR(255)`                        | `NOT NULL`, `UNIQUE`        | E-mail do usuário. Não pode se repetir.      |
+| `password_hash` | `VARCHAR(255)`                        | `NOT NULL`                  | Hash da senha. A senha nunca é guardada.     |
+| `created_at`    | `TIMESTAMP WITH TIME ZONE`            | `NOT NULL`, `DEFAULT now()` | Data e hora de criação do registro.          |
 
 
 ### 3.2. `categories`
 
 
-| Coluna    | Tipo                                  | Restrições                                          | Descrição                                      |
-| --------- | ------------------------------------- | --------------------------------------------------- | ---------------------------------------------- |
-| `id`      | `BIGINT GENERATED ALWAYS AS IDENTITY` | `PRIMARY KEY`                                       | Identificador da categoria, gerado pelo banco. |
-| `name`    | `VARCHAR(50)`                         | `NOT NULL`                                          | Nome da categoria.                             |
-| `type`    | `VARCHAR(10)`                         | `NOT NULL`, `CHECK (type IN ('INCOME', 'EXPENSE'))` | Tipo da categoria: receita ou despesa.         |
-| `user_id` | `BIGINT`                              | `NOT NULL`, `FOREIGN KEY` para `users(id)`          | Usuário dono da categoria.                     |
+| Coluna    | Tipo                                  | Restrições                                                       | Descrição                                      |
+| --------- | ------------------------------------- | ---------------------------------------------------------------- | ---------------------------------------------- |
+| `id`      | `BIGINT GENERATED ALWAYS AS IDENTITY` | `PRIMARY KEY`                                                    | Identificador da categoria, gerado pelo banco. |
+| `name`    | `VARCHAR(50)`                         | `NOT NULL`                                                       | Nome da categoria.                             |
+| `type`    | `VARCHAR(10)`                         | `NOT NULL`, `CHECK (type IN ('INCOME', 'EXPENSE'))`              | Tipo da categoria: receita ou despesa.         |
+| `user_id` | `BIGINT`                              | `NOT NULL`, `FOREIGN KEY` para `users(id)`, `ON DELETE RESTRICT` | Usuário dono da categoria.                     |
 
 
 Restrição da tabela:
@@ -93,8 +93,8 @@ Restrição da tabela:
 | `type`        | `VARCHAR(10)`                         | `NOT NULL`, `CHECK (type IN ('INCOME', 'EXPENSE'))`                   | Tipo da transação: receita ou despesa.         |
 | `date`        | `DATE`                                | `NOT NULL`                                                            | Data da transação.                             |
 | `category_id` | `BIGINT`                              | `NOT NULL`, `FOREIGN KEY` para `categories(id)`, `ON DELETE RESTRICT` | Categoria da transação.                        |
-| `user_id`     | `BIGINT`                              | `NOT NULL`, `FOREIGN KEY` para `users(id)`                            | Usuário dono da transação.                     |
-| `created_at`  | `TIMESTAMP WITH TIME ZONE`            | `NOT NULL`                                                            | Data e hora de criação do registro.            |
+| `user_id`     | `BIGINT`                              | `NOT NULL`, `FOREIGN KEY` para `users(id)`, `ON DELETE RESTRICT`      | Usuário dono da transação.                     |
+| `created_at`  | `TIMESTAMP WITH TIME ZONE`            | `NOT NULL`, `DEFAULT now()`                                           | Data e hora de criação do registro.            |
 
 
 ## 4. Decisões de modelagem
@@ -108,10 +108,42 @@ Restrição da tabela:
   - Motivo: `NUMERIC` guarda dinheiro de forma exata, e o `type` indica se o valor entra ou sai.
 - **IDs em `BIGINT` gerados pelo banco.**
   - Motivo: simples e suficientes para o projeto.
+- **`created_at` preenchido pelo banco com `DEFAULT now()`.**
+  - Motivo: a data de criação fica correta mesmo que a aplicação não envie o valor, e todos os registros usam o mesmo relógio, o do banco.
+- **`ON DELETE RESTRICT` nas chaves estrangeiras para `users`.**
+  - Motivo: não existe exclusão de usuário no MVP. Com `RESTRICT`, nada é apagado implicitamente: o banco recusa a exclusão de um usuário que ainda tem categorias ou transações.
+- **O `UNIQUE` do e-mail diferencia maiúsculas e minúsculas.**
+  - Cuidado: para o banco, `Ana@Email.com` e `ana@email.com` são e-mails diferentes. A conversão do e-mail para minúsculas antes de salvar fica para a Fase 5, junto com o cadastro e o login.
 
 ## 5. Regras de negócio
 
 - O `type` de uma transação deve ser igual ao `type` da sua categoria. Essa regra é verificada no Service.
 - Uma categoria só pode ser excluída se não tiver transações. Isso é garantido pelo `ON DELETE RESTRICT` em `transactions.category_id`.
 - Um usuário não pode ter duas categorias com o mesmo nome e o mesmo `type`. Isso é garantido pela restrição `UNIQUE (user_id, name, type)`.
--  A categoria de uma transação deve pertencer ao mesmo usuário da transação. Essa regra é verificada no Service.
+- A categoria de uma transação deve pertencer ao mesmo usuário da transação. Essa regra é verificada no Service.
+- Um usuário com categorias ou transações não pode ser excluído (`ON DELETE RESTRICT`).
+
+## 6. Índices
+
+Além dos índices criados automaticamente, a tabela `transactions` tem dois índices:
+
+| Índice                          | Colunas           | Consultas atendidas                                                                                      |
+| ------------------------------- | ----------------- | -------------------------------------------------------------------------------------------------------- |
+| `idx_transactions_user_id_date` | `(user_id, date)` | Listar as transações de um usuário, filtrar por período e ordenar por data; calcular o saldo do usuário. |
+| `idx_transactions_category_id`  | `(category_id)`   | Buscar as transações de uma categoria e verificar se uma categoria tem transações antes de excluí-la.     |
+
+`PRIMARY KEY` e `UNIQUE` já criam um índice sozinhos. Por isso não há índices extras para `id`, para `users.email` nem para `categories (user_id, name, type)`. Esse último também atende às consultas de categorias por usuário, porque `user_id` é a primeira coluna do índice.
+
+## 7. Convenção de nomes
+
+Toda constraint e todo índice têm nome explícito, no padrão `prefixo_tabela_colunas`:
+
+| Prefixo | Tipo                    | Exemplo                           |
+| ------- | ----------------------- | --------------------------------- |
+| `pk_`   | Chave primária          | `pk_users`                        |
+| `uq_`   | Restrição `UNIQUE`      | `uq_categories_user_id_name_type` |
+| `fk_`   | Chave estrangeira       | `fk_transactions_user_id`         |
+| `ck_`   | Restrição `CHECK`       | `ck_transactions_type`            |
+| `idx_`  | Índice                  | `idx_transactions_user_id_date`   |
+
+Na chave primária, o nome leva só a tabela (`pk_users`). Num `CHECK`, o nome pode acrescentar o que a regra exige, como em `ck_transactions_amount_positive`.
