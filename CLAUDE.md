@@ -25,11 +25,33 @@ O nome tem duas grafias:
 
 ## 2. Estado atual
 
-O projeto Spring Boot **ainda não foi criado**. Não existe `pom.xml` nem código-fonte.
+O esqueleto do projeto Spring Boot foi criado (Fase 3, primeira tarefa):
+
+- Projeto Maven com Maven Wrapper, Java 25 e Spring Boot 4.2.x.
+- Pacote base `com.kaikypr.moneypolio`, com apenas a classe `MoneypolioApplication`.
+- Dependências: Spring Web, Spring Data JPA, Validation, PostgreSQL Driver e Flyway. Segurança fica para a Fase 5.
+- Conexão com o banco `moneypolio` configurada por variáveis de ambiente, lidas do arquivo `.env` (modelo em `.env.example`).
+
+Ainda não existem migrations, entities, controllers nem endpoints. A próxima migration é a V1.
 
 Não crie esses arquivos sem uma tarefa explícita pedindo isso.
 
-## 3. Stack
+## 3. Comandos
+
+Pré-requisitos: JDK 25, PostgreSQL 18 rodando e um arquivo `.env` na raiz, criado a partir do `.env.example`.
+
+| Ação | Git Bash | PowerShell |
+|---|---|---|
+| Ver as versões do Maven e do Java | `./mvnw -v` | `.\mvnw -v` |
+| Rodar a aplicação | `./mvnw spring-boot:run` | `.\mvnw spring-boot:run` |
+| Rodar os testes | `./mvnw test` | `.\mvnw test` |
+| Gerar o build | `./mvnw clean package` | `.\mvnw clean package` |
+
+Até a Fase 6, os testes precisam do PostgreSQL ligado.
+
+Sempre use o Maven Wrapper, nunca um `mvn` instalado no sistema.
+
+## 4. Stack
 
 - Java 25 (LTS)
 - Spring Boot 4.2.x
@@ -40,7 +62,7 @@ Não crie esses arquivos sem uma tarefa explícita pedindo isso.
 
 Não adicione dependências que não tenham sido aprovadas pelo desenvolvedor.
 
-## 4. Arquitetura
+## 5. Arquitetura
 
 Arquitetura em camadas, com os pacotes:
 
@@ -61,8 +83,9 @@ Regras:
 - Entities nunca são devolvidas diretamente pela API; use DTOs.
 - Valores monetários usam `BigDecimal` (Java) e `NUMERIC(12,2)` (banco), nunca `double`.
 - Toda consulta a dados financeiros filtra pelo usuário autenticado. O id do usuário vem do token, nunca do corpo da requisição.
+- O modelo de dados está em [docs/database.md](docs/database.md) e deve ser seguido.
 
-## 5. Roadmap
+## 6. Roadmap
 
 - **Fase 3:** CRUD básico
 - **Fase 4:** regras de negócio
@@ -71,13 +94,15 @@ Regras:
 
 Não antecipe fases: implemente apenas o que pertence à fase da tarefa atual.
 
-## 6. Regras de Git
+## 7. Regras de Git
 
 Branches:
 
 - `main`: estável e protegida
 - `develop`: integração
 - `feature/*`, `fix/*`, `chore/*`: toda branch nasce da `develop`
+
+Cada tarefa é feita num worktree próprio (um workspace do Orca), criado a partir de `origin/develop`. Não use `git switch` na pasta principal para começar uma tarefa.
 
 Commits seguem Conventional Commits, em inglês:
 
@@ -88,13 +113,13 @@ Agentes **nunca** fazem push, merge, rebase, `reset --hard` ou force push sem ap
 
 Agentes nunca fazem commit diretamente na main ou na develop; trabalham sempre na branch da tarefa.
 
-## 7. Segurança
+## 8. Segurança
 
 - Nunca leia, exiba ou altere o arquivo `.env`.
 - Nunca escreva senhas, tokens ou chaves no código; use variáveis de ambiente.
 - Nunca rode comandos destrutivos sem aprovação.
 
-## 8. Relatório ao final de cada tarefa
+## 9. Relatório ao final de cada tarefa
 
 Ao terminar uma tarefa, entregue um relatório com estas seções:
 
