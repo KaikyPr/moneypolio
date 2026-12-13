@@ -32,7 +32,7 @@ O esqueleto do projeto Spring Boot foi criado (Fase 3, primeira tarefa):
 - Dependências: Spring Web, Spring Data JPA, Validation, PostgreSQL Driver e Flyway. Segurança fica para a Fase 5.
 - Conexão com o banco `moneypolio` configurada por variáveis de ambiente, lidas do arquivo `.env` (modelo em `.env.example`).
 
-Existe a migration V1 (`V1__create_initial_schema.sql`), que cria as tabelas `users`, `categories` e `transactions` conforme o [docs/database.md](docs/database.md). As entities JPA `User`, `Category` e `Transaction` e o enum `TransactionType` estão no pacote `entity`, com testes de persistência (`@DataJpaTest`). Ainda não existem repositories, services, DTOs, controllers nem endpoints. A próxima migration é a V2.
+Existe a migration V1 (`V1__create_initial_schema.sql`), que cria as tabelas `users`, `categories` e `transactions` conforme o [docs/database.md](docs/database.md). As entities JPA `User`, `Category` e `Transaction` e o enum `TransactionType` estão no pacote `entity`, com testes de persistência (`@DataJpaTest`). Os repositories `UserRepository`, `CategoryRepository` e `TransactionRepository` estão no pacote `repository`, com testes (`@DataJpaTest`) e um teste de contrato, o `UserScopedRepositoryContractTest`. Ainda não existem services, DTOs, controllers nem endpoints; eles são as próximas tarefas da Fase 3. A próxima migration continua sendo a V2.
 
 Não crie esses arquivos sem uma tarefa explícita pedindo isso.
 
@@ -96,6 +96,15 @@ Regras:
 - Enums com `@Enumerated(EnumType.STRING)`. Datas e horas com fuso em `Instant`; datas sem hora em `LocalDate`.
 - Sem `equals`, `hashCode`, `toString` nem Lombok. Bean Validation fica nos DTOs, não nas entities.
 - `@Column` espelha o SQL (`nullable`, `length`, `precision`). O `validate` não confere esses atributos, então a revisão confere.
+
+### Convenções dos repositories
+
+- Repositories estendem `org.springframework.data.repository.Repository<T, Long>` e declaram só os métodos usados. Nunca `JpaRepository`, `CrudRepository` ou `ListCrudRepository`.
+- Em `CategoryRepository` e `TransactionRepository`, todo método de leitura tem `UserId` no nome e recebe o id do usuário autenticado.
+- `save` e `delete` só recebem entities carregadas por consulta filtrada ou criadas com o usuário autenticado como dono.
+- Listagens têm ordenação explícita e determinística.
+- Somas e agregações usam `COALESCE`, para nunca devolver `null`.
+- O `UserScopedRepositoryContractTest` garante as duas primeiras regras.
 
 ## 6. Roadmap
 
