@@ -127,12 +127,14 @@ Restrição da tabela:
 
 Além dos índices criados automaticamente, a tabela `transactions` tem dois índices:
 
-| Índice                          | Colunas           | Consultas atendidas                                                                                      |
-| ------------------------------- | ----------------- | -------------------------------------------------------------------------------------------------------- |
-| `idx_transactions_user_id_date` | `(user_id, date)` | Listar as transações de um usuário, filtrar por período e ordenar por data; calcular o saldo do usuário. |
-| `idx_transactions_category_id`  | `(category_id)`   | Buscar as transações de uma categoria e verificar se uma categoria tem transações antes de excluí-la.     |
+| Índice                          | Colunas           | Consultas atendidas                                                                                      | Métodos de repository                                                                          |
+| ------------------------------- | ----------------- | -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `idx_transactions_user_id_date` | `(user_id, date)` | Listar as transações de um usuário, filtrar por período e ordenar por data; calcular o saldo do usuário. | `TransactionRepository.findByUserIdOrderByDateDescIdDesc`, `TransactionRepository.calculateBalanceByUserId` |
+| `idx_transactions_category_id`  | `(category_id)`   | Buscar as transações de uma categoria e verificar se uma categoria tem transações antes de excluí-la.     | `TransactionRepository.existsByUserIdAndCategoryId`                                            |
 
-`PRIMARY KEY` e `UNIQUE` já criam um índice sozinhos. Por isso não há índices extras para `id`, para `users.email` nem para `categories (user_id, name, type)`. Esse último também atende às consultas de categorias por usuário, porque `user_id` é a primeira coluna do índice.
+`PRIMARY KEY` e `UNIQUE` já criam um índice sozinhos. Por isso não há índices extras para `id`, para `users.email` nem para `categories (user_id, name, type)`. Esse último também atende às consultas de categorias por usuário (`CategoryRepository.findByUserIdOrderByNameAscTypeAsc` e `CategoryRepository.existsByUserIdAndNameAndType`), porque `user_id` é a primeira coluna do índice. As buscas por id (`findByIdAndUserId` e `UserRepository.findById`) usam a chave primária.
+
+Ainda não existe método para filtrar transações por período nem para buscar as transações de uma categoria; essas consultas citadas na tabela são de tarefas futuras.
 
 ## 7. Convenção de nomes
 
@@ -162,3 +164,15 @@ As entities do pacote `entity` usam estes tipos Java para as colunas do banco:
 | `type` (`categories` e `transactions`) | `TransactionType` |
 
 `created_at` é somente leitura na aplicação: o banco preenche o valor com `DEFAULT now()`, e ele só aparece depois que a entity é recarregada do banco.
+
+## 9. Acesso aos dados
+
+O acesso às tabelas é feito pelos repositories do pacote `repository`.
+
+**Saldo.** `TransactionRepository.calculateBalanceByUserId` calcula o saldo do usuário numa única consulta:
+
+- Transações `INCOME` somam o `amount`.
+- Transações `EXPENSE` subtraem o `amount`.
+- Sem transações, o saldo é `0`: a soma usa `COALESCE(..., 0)` e nunca devolve `null`.
+
+**Isolamento.** Em `CategoryRepository` e `TransactionRepository`, todo método de leitura recebe o id do usuário autenticado e filtra por `user_id`. Não existem métodos sem esse filtro, como `findById` ou `findAll`. `save` e `delete` só recebem entities carregadas por uma consulta filtrada ou criadas com o usuário autenticado como dono.
