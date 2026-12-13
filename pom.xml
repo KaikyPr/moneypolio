@@ -11,8 +11,8 @@
 	<groupId>com.kaikypr</groupId>
 	<artifactId>moneypolio</artifactId>
 	<version>0.0.1-SNAPSHOT</version>
-	<name/>
-	<description/>
+	<name>moneypolio</name>
+	<description>Personal finance REST API</description>
 	<url/>
 	<licenses>
 		<license/>
