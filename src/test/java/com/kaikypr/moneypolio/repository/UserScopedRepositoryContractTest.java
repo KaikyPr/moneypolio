@@ -24,7 +24,7 @@ class UserScopedRepositoryContractTest {
     private static final Set<String> FORBIDDEN_NAMES =
             Set.of("findById", "findAll", "deleteById", "existsById", "count");
 
-    private static final Set<String> ALLOWED_WITHOUT_USER_ID = Set.of("save", "delete");
+    private static final Set<String> ALLOWED_WITHOUT_USER_ID = Set.of("save", "delete", "flush");
 
     @ParameterizedTest
     @ValueSource(classes = {CategoryRepository.class, TransactionRepository.class})
