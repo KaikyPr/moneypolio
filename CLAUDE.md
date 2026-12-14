@@ -32,7 +32,7 @@ O esqueleto do projeto Spring Boot foi criado (Fase 3, primeira tarefa):
 - Dependências: Spring Web, Spring Data JPA, Validation, PostgreSQL Driver e Flyway. Segurança fica para a Fase 5.
 - Conexão com o banco `moneypolio` configurada por variáveis de ambiente, lidas do arquivo `.env` (modelo em `.env.example`).
 
-Existe a migration V1 (`V1__create_initial_schema.sql`), que cria as tabelas `users`, `categories` e `transactions` conforme o [docs/database.md](docs/database.md). As entities JPA `User`, `Category` e `Transaction` e o enum `TransactionType` estão no pacote `entity`, com testes de persistência (`@DataJpaTest`). Os repositories `UserRepository`, `CategoryRepository` e `TransactionRepository` estão no pacote `repository`, com testes (`@DataJpaTest`) e um teste de contrato, o `UserScopedRepositoryContractTest`. Ainda não existem services, DTOs, controllers nem endpoints; eles são as próximas tarefas da Fase 3. A próxima migration continua sendo a V2.
+Existe a migration V1 (`V1__create_initial_schema.sql`), que cria as tabelas `users`, `categories` e `transactions` conforme o [docs/database.md](docs/database.md). As entities JPA `User`, `Category` e `Transaction` e o enum `TransactionType` estão no pacote `entity`, com testes de persistência (`@DataJpaTest`). Os repositories `UserRepository`, `CategoryRepository` e `TransactionRepository` estão no pacote `repository`, com testes (`@DataJpaTest`) e um teste de contrato, o `UserScopedRepositoryContractTest`. Os services `CategoryService` e `TransactionService` estão no pacote `service`, e as exceções que eles lançam estão no pacote `exception`. Os services têm testes unitários (`CategoryServiceTest`, `TransactionServiceTest`), testes de integração (`CategoryServiceIntegrationTest`, `TransactionServiceIntegrationTest`) e um teste de contrato, o `ServiceUserIdContractTest`. Ainda não existem DTOs, controllers nem endpoints; eles são a próxima tarefa (T6). A próxima migration continua sendo a V2.
 
 Não crie esses arquivos sem uma tarefa explícita pedindo isso.
 
@@ -46,6 +46,7 @@ Pré-requisitos: JDK 25, PostgreSQL 18 rodando e um arquivo `.env` na raiz, cria
 | Rodar a aplicação | `./mvnw spring-boot:run` | `.\mvnw spring-boot:run` |
 | Rodar os testes | `./mvnw test` | `.\mvnw test` |
 | Rodar um único teste | `./mvnw test -Dtest=UserPersistenceTest` | `.\mvnw test -Dtest=UserPersistenceTest` |
+| Rodar um único teste de service | `./mvnw test -Dtest=CategoryServiceTest` | `.\mvnw test -Dtest=CategoryServiceTest` |
 | Gerar o build | `./mvnw clean package` | `.\mvnw clean package` |
 
 Até a Fase 6, os testes precisam do PostgreSQL ligado.
@@ -102,9 +103,29 @@ Regras:
 - Repositories estendem `org.springframework.data.repository.Repository<T, Long>` e declaram só os métodos usados. Nunca `JpaRepository`, `CrudRepository` ou `ListCrudRepository`.
 - Em `CategoryRepository` e `TransactionRepository`, todo método de leitura tem `UserId` no nome e recebe o id do usuário autenticado.
 - `save` e `delete` só recebem entities carregadas por consulta filtrada ou criadas com o usuário autenticado como dono.
+- `flush()` é permitido sem `UserId`, porque não lê dados: só envia ao banco as alterações pendentes. Hoje ele existe no `CategoryRepository` e serve à reserva da exclusão de categoria (ver "Convenções dos services").
 - Listagens têm ordenação explícita e determinística.
 - Somas e agregações usam `COALESCE`, para nunca devolver `null`.
-- O `UserScopedRepositoryContractTest` garante as duas primeiras regras.
+- O `UserScopedRepositoryContractTest` garante as duas primeiras regras e aceita o `flush()` como exceção.
+
+### Convenções dos services
+
+- `userId` é o primeiro parâmetro de todo método público. O service nunca descobre o usuário sozinho: quem chama passa o id do usuário autenticado. O `ServiceUserIdContractTest` garante essa regra.
+- Cada método público tem `@Transactional` explícito, de `org.springframework.transaction.annotation`, e não o de `jakarta.transaction`. Nas leituras, `@Transactional(readOnly = true)`.
+- Update é feito por dirty checking, sem `save`: a entity carregada pela consulta filtrada é gerenciada pelo JPA, e as alterações vão para o banco no commit.
+- `save` e `delete` só recebem entities carregadas por consulta filtrada (`findByIdAndUserId`) ou criadas com o dono vindo de `UserRepository.findById(userId)`.
+- "Não existe" e "é de outro usuário" dão a mesma `ResourceNotFoundException`, com a mesma mensagem, para não revelar que o id de outro usuário existe.
+- Exclusão de categoria: checagem prévia (`existsByUserIdAndCategoryId`), depois `delete` e `flush()`. O `flush()` força o `DELETE` dentro do `try`; se uma transação nova entrou na categoria entre a checagem e o `DELETE`, o `ON DELETE RESTRICT` do banco recusa, e a `DataIntegrityViolationException` é convertida em `CategoryInUseException`. Essa é a reserva.
+- Os services devolvem entities, e o controller converte para DTO.
+- Exceções são unchecked (estendem `RuntimeException`) e ficam no pacote `exception`. Códigos HTTP que a T6 vai usar:
+
+| Exceção                            | HTTP                    |
+|------------------------------------|-------------------------|
+| `ResourceNotFoundException`        | 404                     |
+| `UserNotFoundException`            | 404 (401 na Fase 5)     |
+| `DuplicateCategoryException`       | 409                     |
+| `CategoryInUseException`           | 409                     |
+| `TransactionTypeMismatchException` | 422                     |
 
 ## 6. Roadmap
 

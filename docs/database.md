@@ -117,11 +117,21 @@ Restrição da tabela:
 
 ## 5. Regras de negócio
 
-- O `type` de uma transação deve ser igual ao `type` da sua categoria. Essa regra é verificada no Service.
-- Uma categoria só pode ser excluída se não tiver transações. Isso é garantido pelo `ON DELETE RESTRICT` em `transactions.category_id`.
-- Um usuário não pode ter duas categorias com o mesmo nome e o mesmo `type`. Isso é garantido pela restrição `UNIQUE (user_id, name, type)`.
-- A categoria de uma transação deve pertencer ao mesmo usuário da transação. Essa regra é verificada no Service.
-- Um usuário com categorias ou transações não pode ser excluído (`ON DELETE RESTRICT`).
+Cada regra indica onde é garantida: no service, no banco ou nos dois.
+
+- O `type` de uma transação deve ser igual ao `type` da sua categoria.
+  - **Service:** o `TransactionService` verifica na criação e na atualização e lança `TransactionTypeMismatchException`. O banco não tem restrição para essa regra.
+- O `type` de uma categoria não muda depois da criação.
+  - **Service:** o `CategoryService` só permite renomear (`rename`), e a entity `Category` não tem setter para `type`. O banco não tem restrição para essa regra. Ela protege a regra anterior: se o `type` da categoria mudasse, as transações já ligadas a ela ficariam com o tipo errado.
+- Uma categoria só pode ser excluída se não tiver transações.
+  - **Os dois:** o `CategoryService` faz uma checagem prévia (`existsByUserIdAndCategoryId`) e lança `CategoryInUseException`. Como reserva, o `ON DELETE RESTRICT` em `transactions.category_id` recusa a exclusão (ver seção 9).
+- Um usuário não pode ter duas categorias com o mesmo nome e o mesmo `type`.
+  - **Os dois:** o `CategoryService` verifica na criação e na renomeação (`existsByUserIdAndNameAndType`) e lança `DuplicateCategoryException`. A restrição `UNIQUE (user_id, name, type)` garante a regra no banco.
+  - A comparação de nomes diferencia maiúsculas e minúsculas, como no e-mail: `Mercado` e `mercado` são categorias diferentes, tanto para o service quanto para o `UNIQUE`.
+- A categoria de uma transação deve pertencer ao mesmo usuário da transação.
+  - **Service:** o `TransactionService` busca a categoria com `findByIdAndUserId`; se ela não existe ou é de outro usuário, lança `ResourceNotFoundException`. O banco não tem restrição para essa regra.
+- Um usuário com categorias ou transações não pode ser excluído.
+  - **Banco:** `ON DELETE RESTRICT` nas chaves estrangeiras para `users`. Não existe exclusão de usuário no service.
 
 ## 6. Índices
 
@@ -175,4 +185,10 @@ O acesso às tabelas é feito pelos repositories do pacote `repository`.
 - Transações `EXPENSE` subtraem o `amount`.
 - Sem transações, o saldo é `0`: a soma usa `COALESCE(..., 0)` e nunca devolve `null`.
 
-**Isolamento.** Em `CategoryRepository` e `TransactionRepository`, todo método de leitura recebe o id do usuário autenticado e filtra por `user_id`. Não existem métodos sem esse filtro, como `findById` ou `findAll`. `save` e `delete` só recebem entities carregadas por uma consulta filtrada ou criadas com o usuário autenticado como dono.
+**Isolamento.** Em `CategoryRepository` e `TransactionRepository`, todo método de leitura recebe o id do usuário autenticado e filtra por `user_id`. Não existem métodos sem esse filtro, como `findById` ou `findAll`. `save` e `delete` só recebem entities carregadas por uma consulta filtrada ou criadas com o usuário autenticado como dono. Além de `save` e `delete`, o único método sem `UserId` é o `CategoryRepository.flush()`, que não lê dados.
+
+**Exclusão de categoria.** O `CategoryService.delete` tem três passos:
+
+1. **Checagem prévia:** `TransactionRepository.existsByUserIdAndCategoryId` verifica se a categoria tem transações. Se tiver, lança `CategoryInUseException` sem tentar o `DELETE`.
+2. **Flush:** depois do `delete`, o `CategoryService` chama `CategoryRepository.flush()`. Sem ele, o `DELETE` só iria ao banco no commit, fora do método, e o erro não poderia ser tratado ali.
+3. **Reserva:** se outra transação for criada na categoria entre a checagem e o `DELETE`, o `ON DELETE RESTRICT` em `transactions.category_id` recusa a exclusão. O `CategoryService` captura a `DataIntegrityViolationException` e lança `CategoryInUseException`, a mesma exceção da checagem prévia.

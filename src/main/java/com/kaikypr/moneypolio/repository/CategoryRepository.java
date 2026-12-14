@@ -13,6 +13,8 @@ public interface CategoryRepository extends Repository<Category, Long> {
 
     void delete(Category category);
 
+    void flush();
+
     Optional<Category> findByIdAndUserId(Long id, Long userId);
 
     List<Category> findByUserIdOrderByNameAscTypeAsc(Long userId);
