@@ -1,9 +1,12 @@
 package com.kaikypr.moneypolio.service;
 
 import com.kaikypr.moneypolio.entity.Category;
+import com.kaikypr.moneypolio.entity.Transaction;
 import com.kaikypr.moneypolio.entity.TransactionType;
 import com.kaikypr.moneypolio.entity.User;
+import com.kaikypr.moneypolio.exception.CategoryInUseException;
 import com.kaikypr.moneypolio.exception.DuplicateCategoryException;
+import com.kaikypr.moneypolio.exception.ResourceNotFoundException;
 import com.kaikypr.moneypolio.exception.UserNotFoundException;
 import com.kaikypr.moneypolio.repository.CategoryRepository;
 import org.junit.jupiter.api.Test;
@@ -14,6 +17,8 @@ import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabas
 import org.springframework.boot.jpa.test.autoconfigure.TestEntityManager;
 import org.springframework.context.annotation.Import;
 
+import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
@@ -124,6 +129,189 @@ class CategoryServiceIntegrationTest {
         assertThat(categoryRepository.findByUserIdOrderByNameAscTypeAsc(missingId)).isEmpty();
     }
 
+    // ---------- list ----------
+
+    @Test
+    void listReturnsOnlyTheCategoriesOfTheUserInOrder() {
+        User userA = persistUser("User A");
+        User userB = persistUser("User B");
+        persistCategory("Salary", TransactionType.INCOME, userA);
+        persistCategory("Food", TransactionType.EXPENSE, userA);
+        persistCategory("Aaa only B", TransactionType.EXPENSE, userB);
+        flushAndClear();
+
+        assertThat(categoryService.list(userA.getId()))
+                .extracting(Category::getName, Category::getType)
+                .containsExactly(
+                        tuple("Food", TransactionType.EXPENSE),
+                        tuple("Salary", TransactionType.INCOME));
+    }
+
+    // ---------- get ----------
+
+    @Test
+    void getReturnsTheOwnCategory() {
+        User userA = persistUser("User A");
+        Category foodA = persistCategory("Food", TransactionType.EXPENSE, userA);
+        flushAndClear();
+
+        Category found = categoryService.get(userA.getId(), foodA.getId());
+
+        assertThat(found.getId()).isEqualTo(foodA.getId());
+        assertThat(found.getName()).isEqualTo("Food");
+    }
+
+    @Test
+    void getThrowsNotFoundForCategoryOfAnotherUserAndForMissingId() {
+        User userA = persistUser("User A");
+        User userB = persistUser("User B");
+        Category foodB = persistCategory("Food", TransactionType.EXPENSE, userB);
+        flushAndClear();
+        Long missingId = foodB.getId() + 1_000_000L;
+
+        assertThatThrownBy(() -> categoryService.get(userA.getId(), foodB.getId()))
+                .isInstanceOf(ResourceNotFoundException.class);
+        assertThatThrownBy(() -> categoryService.get(userA.getId(), missingId))
+                .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    // ---------- rename ----------
+
+    @Test
+    void renameIsWrittenByDirtyChecking() {
+        User userA = persistUser("User A");
+        Category foodA = persistCategory("Food", TransactionType.EXPENSE, userA);
+        flushAndClear();
+
+        categoryService.rename(userA.getId(), foodA.getId(), "Groceries");
+        // No save was called: only dirty checking can produce this UPDATE
+        flushAndClear();
+
+        Category reloaded = entityManager.find(Category.class, foodA.getId());
+        assertThat(reloaded.getName()).isEqualTo("Groceries");
+        assertThat(reloaded.getType()).isEqualTo(TransactionType.EXPENSE);
+        assertThat(reloaded.getUser().getId()).isEqualTo(userA.getId());
+    }
+
+    @Test
+    void renameToTheCurrentNameWorks() {
+        User userA = persistUser("User A");
+        Category foodA = persistCategory("Food", TransactionType.EXPENSE, userA);
+        flushAndClear();
+
+        Category result = categoryService.rename(userA.getId(), foodA.getId(), "Food");
+        flushAndClear();
+
+        assertThat(result.getName()).isEqualTo("Food");
+        assertThat(entityManager.find(Category.class, foodA.getId()).getName()).isEqualTo("Food");
+    }
+
+    @Test
+    void renameAllowsANameThatOnlyAnotherUserHas() {
+        User userA = persistUser("User A");
+        User userB = persistUser("User B");
+        Category rentA = persistCategory("Rent", TransactionType.EXPENSE, userA);
+        Category foodB = persistCategory("Food", TransactionType.EXPENSE, userB);
+        flushAndClear();
+
+        categoryService.rename(userA.getId(), rentA.getId(), "Food");
+        flushAndClear();
+
+        assertThat(entityManager.find(Category.class, rentA.getId()).getName()).isEqualTo("Food");
+        assertThat(entityManager.find(Category.class, foodB.getId()).getUser().getId()).isEqualTo(userB.getId());
+    }
+
+    @Test
+    void renameThrowsDuplicateWhenTheUserAlreadyHasTheName() {
+        User userA = persistUser("User A");
+        persistCategory("Food", TransactionType.EXPENSE, userA);
+        Category rentA = persistCategory("Rent", TransactionType.EXPENSE, userA);
+        flushAndClear();
+
+        // The service check fires before any UPDATE: no constraint is violated, so the database can be read after
+        assertThatThrownBy(() -> categoryService.rename(userA.getId(), rentA.getId(), "Food"))
+                .isInstanceOf(DuplicateCategoryException.class);
+        flushAndClear();
+
+        assertThat(entityManager.find(Category.class, rentA.getId()).getName()).isEqualTo("Rent");
+    }
+
+    @Test
+    void renameThrowsNotFoundForCategoryOfAnotherUserAndKeepsItIntact() {
+        User userA = persistUser("User A");
+        User userB = persistUser("User B");
+        Category foodB = persistCategory("Food", TransactionType.EXPENSE, userB);
+        flushAndClear();
+
+        assertThatThrownBy(() -> categoryService.rename(userA.getId(), foodB.getId(), "Hacked"))
+                .isInstanceOf(ResourceNotFoundException.class);
+        flushAndClear();
+
+        Category reloaded = entityManager.find(Category.class, foodB.getId());
+        assertThat(reloaded.getName()).isEqualTo("Food");
+        assertThat(reloaded.getUser().getId()).isEqualTo(userB.getId());
+    }
+
+    // ---------- delete ----------
+
+    @Test
+    void deleteRemovesACategoryWithoutTransactions() {
+        User userA = persistUser("User A");
+        Category foodA = persistCategory("Food", TransactionType.EXPENSE, userA);
+        flushAndClear();
+
+        categoryService.delete(userA.getId(), foodA.getId());
+        flushAndClear();
+
+        assertThat(entityManager.find(Category.class, foodA.getId())).isNull();
+    }
+
+    @Test
+    void deleteThrowsInUseWhenThePreCheckFindsTransactions() {
+        User userA = persistUser("User A");
+        Category foodA = persistCategory("Food", TransactionType.EXPENSE, userA);
+        persistExpense(foodA, userA);
+        flushAndClear();
+
+        // The pre-check stops the delete before any DELETE is sent: the database can be read after
+        assertThatThrownBy(() -> categoryService.delete(userA.getId(), foodA.getId()))
+                .isInstanceOf(CategoryInUseException.class);
+        flushAndClear();
+
+        assertThat(entityManager.find(Category.class, foodA.getId())).isNotNull();
+    }
+
+    @Test
+    void deleteThrowsNotFoundForCategoryOfAnotherUserAndKeepsItIntact() {
+        User userA = persistUser("User A");
+        User userB = persistUser("User B");
+        Category foodB = persistCategory("Food", TransactionType.EXPENSE, userB);
+        flushAndClear();
+
+        assertThatThrownBy(() -> categoryService.delete(userA.getId(), foodB.getId()))
+                .isInstanceOf(ResourceNotFoundException.class);
+        flushAndClear();
+
+        assertThat(entityManager.find(Category.class, foodB.getId())).isNotNull();
+    }
+
+    @Test
+    void deleteTurnsARealForeignKeyViolationIntoCategoryInUse() {
+        // Simulates the race the catch exists for: a transaction the pre-check (filtered by A) cannot see.
+        // The data is inconsistent on purpose (B's transaction on A's category); the service never creates it.
+        User userA = persistUser("User A");
+        User userB = persistUser("User B");
+        Category foodA = persistCategory("Food", TransactionType.EXPENSE, userA);
+        persistExpense(foodA, userB);
+        flushAndClear();
+
+        assertThatThrownBy(() -> categoryService.delete(userA.getId(), foodA.getId()))
+                .isInstanceOf(CategoryInUseException.class);
+
+        // PostgreSQL aborted the transaction after the violation: no query can run from here on.
+        // The test transaction is rolled back at the end, as usual.
+    }
+
     // ---------- helpers ----------
 
     private User persistUser(String name) {
@@ -137,6 +325,13 @@ class CategoryServiceIntegrationTest {
         Category category = new Category(name, type, user);
         entityManager.persist(category);
         return category;
+    }
+
+    private Transaction persistExpense(Category category, User owner) {
+        Transaction transaction = new Transaction("Supermarket", new BigDecimal("10.00"), TransactionType.EXPENSE,
+                LocalDate.of(2026, 12, 1), category, owner);
+        entityManager.persist(transaction);
+        return transaction;
     }
 
     private void flushAndClear() {
