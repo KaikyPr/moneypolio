@@ -56,10 +56,6 @@ public class Category {
         return type;
     }
 
-    public void setType(TransactionType type) {
-        this.type = type;
-    }
-
     public User getUser() {
         return user;
     }
