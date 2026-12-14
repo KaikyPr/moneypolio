@@ -39,7 +39,13 @@ public class CategoryService {
             throw new DuplicateCategoryException(name, type);
         }
 
-        return categoryRepository.save(new Category(name, type, user));
+        try {
+            // Backup for a concurrent request that passed the pre-check: with IDENTITY ids the
+            // INSERT runs on save, so the UNIQUE (user_id, name, type) constraint fires here
+            return categoryRepository.save(new Category(name, type, user));
+        } catch (DataIntegrityViolationException e) {
+            throw new DuplicateCategoryException(name, type);
+        }
     }
 
     @Transactional(readOnly = true)
@@ -64,6 +70,14 @@ public class CategoryService {
 
         // Dirty checking: the managed entity is updated on commit, no save needed
         category.setName(newName);
+
+        try {
+            // Backup for a concurrent request that passed the pre-check: flush forces the UPDATE
+            // now, so the UNIQUE (user_id, name, type) constraint fires here and not on commit
+            categoryRepository.flush();
+        } catch (DataIntegrityViolationException e) {
+            throw new DuplicateCategoryException(newName, category.getType());
+        }
         return category;
     }
 
