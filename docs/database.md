@@ -126,7 +126,7 @@ Cada regra indica onde é garantida: no service, no banco ou nos dois.
 - Uma categoria só pode ser excluída se não tiver transações.
   - **Os dois:** o `CategoryService` faz uma checagem prévia (`existsByUserIdAndCategoryId`) e lança `CategoryInUseException`. Como reserva, o `ON DELETE RESTRICT` em `transactions.category_id` recusa a exclusão (ver seção 9).
 - Um usuário não pode ter duas categorias com o mesmo nome e o mesmo `type`.
-  - **Os dois:** o `CategoryService` verifica na criação e na renomeação (`existsByUserIdAndNameAndType`) e lança `DuplicateCategoryException`. A restrição `UNIQUE (user_id, name, type)` garante a regra no banco.
+  - **Os dois:** o `CategoryService` verifica na criação e na renomeação (`existsByUserIdAndNameAndType`) e lança `DuplicateCategoryException`. A restrição `UNIQUE (user_id, name, type)` garante a regra no banco e serve de reserva: se outra requisição criar o mesmo nome entre a checagem e a gravação, o `UNIQUE` recusa, e o `CategoryService` converte a `DataIntegrityViolationException` em `DuplicateCategoryException` (ver seção 9).
   - A comparação de nomes diferencia maiúsculas e minúsculas, como no e-mail: `Mercado` e `mercado` são categorias diferentes, tanto para o service quanto para o `UNIQUE`.
 - A categoria de uma transação deve pertencer ao mesmo usuário da transação.
   - **Service:** o `TransactionService` busca a categoria com `findByIdAndUserId`; se ela não existe ou é de outro usuário, lança `ResourceNotFoundException`. O banco não tem restrição para essa regra.
@@ -185,7 +185,13 @@ O acesso às tabelas é feito pelos repositories do pacote `repository`.
 - Transações `EXPENSE` subtraem o `amount`.
 - Sem transações, o saldo é `0`: a soma usa `COALESCE(..., 0)` e nunca devolve `null`.
 
-**Isolamento.** Em `CategoryRepository` e `TransactionRepository`, todo método de leitura recebe o id do usuário autenticado e filtra por `user_id`. Não existem métodos sem esse filtro, como `findById` ou `findAll`. `save` e `delete` só recebem entities carregadas por uma consulta filtrada ou criadas com o usuário autenticado como dono. Além de `save` e `delete`, o único método sem `UserId` é o `CategoryRepository.flush()`, que não lê dados.
+**Isolamento.** Em `CategoryRepository` e `TransactionRepository`, todo método de leitura recebe o id do usuário autenticado e filtra por `user_id`. Não existem métodos sem esse filtro, como `findById` ou `findAll`. `save` e `delete` só recebem entities carregadas por uma consulta filtrada ou criadas com o usuário autenticado como dono. Além de `save` e `delete`, o único método sem `UserId` é o `CategoryRepository.flush()`, que não lê dados. Ele serve às reservas da renomeação e da exclusão de categoria, descritas abaixo.
+
+**Criação e renomeação de categoria.** A checagem prévia (`existsByUserIdAndNameAndType`) não basta sozinha: duas requisições simultâneas podem passar por ela antes que qualquer uma grave. A reserva é o `UNIQUE (user_id, name, type)`, e o `CategoryService` precisa receber o erro dentro do próprio método:
+
+- **Criação:** com ids `IDENTITY`, o `INSERT` roda já no `save`, porque o banco precisa gerar o id. Por isso o `save` fica num `try`, e o `UNIQUE` dispara ali.
+- **Renomeação:** o `UPDATE` sai por dirty checking, que normalmente só iria ao banco no commit. O `CategoryService.rename` chama `CategoryRepository.flush()` dentro de um `try`, para que o `UPDATE`, e o `UNIQUE`, rodem dentro do método.
+- Nos dois casos, a `DataIntegrityViolationException` é convertida em `DuplicateCategoryException`, a mesma exceção da checagem prévia.
 
 **Exclusão de categoria.** O `CategoryService.delete` tem três passos:
 
