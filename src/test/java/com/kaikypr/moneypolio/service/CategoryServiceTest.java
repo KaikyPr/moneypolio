@@ -152,6 +152,26 @@ class CategoryServiceTest {
         verify(categoryRepository, never()).save(any());
     }
 
+    @Test
+    void createTranslatesAConstraintViolationOnSaveIntoDuplicateCategory() {
+        // Safety net: a concurrent request passed the pre-check too, so UNIQUE (user_id, name, type) fails on save
+        User user = new User("User A", "a@test.moneypolio.local", "hashed-password");
+        when(userRepository.findById(USER_ID)).thenReturn(Optional.of(user));
+        when(categoryRepository.existsByUserIdAndNameAndType(USER_ID, "Food", TransactionType.EXPENSE))
+                .thenReturn(false);
+        when(categoryRepository.save(any(Category.class)))
+                .thenThrow(new DataIntegrityViolationException("uq_categories_user_id_name_type"));
+
+        assertThatThrownBy(() -> categoryService.create(USER_ID, "Food", TransactionType.EXPENSE))
+                .isInstanceOf(DuplicateCategoryException.class)
+                .hasMessageContaining("Food")
+                .hasMessageContaining("EXPENSE")
+                // The SQL detail of the original exception must not leak into the message
+                .hasMessageNotContaining("uq_categories_user_id_name_type");
+
+        verify(categoryRepository).save(any(Category.class));
+    }
+
     // ---------- list ----------
 
     @Test
@@ -236,6 +256,42 @@ class CategoryServiceTest {
 
         // The managed entity was not changed, so dirty checking has nothing to write
         assertThat(food.getName()).isEqualTo("Food");
+        verify(categoryRepository, never()).save(any());
+    }
+
+    @Test
+    void renameFlushesSoTheUniqueConstraintFiresInsideTheService() {
+        Category food = newCategory("Food", TransactionType.EXPENSE);
+        when(categoryRepository.findByIdAndUserId(CATEGORY_ID, USER_ID)).thenReturn(Optional.of(food));
+        when(categoryRepository.existsByUserIdAndNameAndType(USER_ID, "Groceries", TransactionType.EXPENSE))
+                .thenReturn(false);
+
+        categoryService.rename(USER_ID, CATEGORY_ID, "Groceries");
+
+        // Order: filtered lookup -> pre-check -> flush (the UPDATE is forced inside the try)
+        InOrder order = inOrder(categoryRepository);
+        order.verify(categoryRepository).findByIdAndUserId(CATEGORY_ID, USER_ID);
+        order.verify(categoryRepository)
+                .existsByUserIdAndNameAndType(USER_ID, "Groceries", TransactionType.EXPENSE);
+        order.verify(categoryRepository).flush();
+    }
+
+    @Test
+    void renameTranslatesAConstraintViolationOnFlushIntoDuplicateCategory() {
+        // Safety net: a concurrent request took the name after the pre-check, so UNIQUE fails on flush
+        Category food = newCategory("Food", TransactionType.EXPENSE);
+        when(categoryRepository.findByIdAndUserId(CATEGORY_ID, USER_ID)).thenReturn(Optional.of(food));
+        when(categoryRepository.existsByUserIdAndNameAndType(USER_ID, "Groceries", TransactionType.EXPENSE))
+                .thenReturn(false);
+        doThrow(new DataIntegrityViolationException("uq_categories_user_id_name_type"))
+                .when(categoryRepository).flush();
+
+        assertThatThrownBy(() -> categoryService.rename(USER_ID, CATEGORY_ID, "Groceries"))
+                .isInstanceOf(DuplicateCategoryException.class)
+                .hasMessageContaining("Groceries")
+                .hasMessageContaining("EXPENSE")
+                .hasMessageNotContaining("uq_categories_user_id_name_type");
+
         verify(categoryRepository, never()).save(any());
     }
 
