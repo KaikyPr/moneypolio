@@ -1,11 +1,15 @@
 package com.kaikypr.moneypolio.repository;
 
 import com.kaikypr.moneypolio.entity.Transaction;
+import com.kaikypr.moneypolio.entity.TransactionType;
+import org.springframework.data.domain.Limit;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.Repository;
 import org.springframework.data.repository.query.Param;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 
@@ -18,6 +22,26 @@ public interface TransactionRepository extends Repository<Transaction, Long> {
     Optional<Transaction> findByIdAndUserId(Long id, Long userId);
 
     List<Transaction> findByUserIdOrderByDateDescIdDesc(Long userId);
+
+    // A null filter means "do not filter by this". The userId is always required and never optional.
+    // Both dates are inclusive. The ordering comes only from the Sort parameter.
+    // The CAST exists because PostgreSQL cannot infer the type of a date parameter used only in "IS NULL".
+    @Query("""
+            SELECT t
+            FROM Transaction t
+            WHERE t.user.id = :userId
+              AND (CAST(:startDate AS LocalDate) IS NULL OR t.date >= :startDate)
+              AND (CAST(:endDate AS LocalDate) IS NULL OR t.date <= :endDate)
+              AND (:categoryId IS NULL OR t.category.id = :categoryId)
+              AND (:type IS NULL OR t.type = :type)
+            """)
+    List<Transaction> findFilteredByUserId(@Param("userId") Long userId,
+                                           @Param("startDate") LocalDate startDate,
+                                           @Param("endDate") LocalDate endDate,
+                                           @Param("categoryId") Long categoryId,
+                                           @Param("type") TransactionType type,
+                                           Sort sort,
+                                           Limit limit);
 
     boolean existsByUserIdAndCategoryId(Long userId, Long categoryId);
 
