@@ -18,6 +18,7 @@ import org.springframework.context.annotation.Import;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -40,6 +41,8 @@ class TransactionServiceIntegrationTest {
 
     private static final LocalDate DAY_1 = LocalDate.of(2026, 12, 1);
     private static final LocalDate DAY_5 = LocalDate.of(2026, 12, 5);
+    private static final LocalDate NOV_30 = LocalDate.of(2026, 11, 30);
+    private static final LocalDate DEC_31 = LocalDate.of(2026, 12, 31);
 
     @Autowired
     private TestEntityManager entityManager;
@@ -84,7 +87,7 @@ class TransactionServiceIntegrationTest {
                 .isInstanceOf(ResourceNotFoundException.class);
         flushAndClear();
 
-        assertThat(transactionRepository.findByUserIdOrderByDateDescIdDesc(userA.getId())).isEmpty();
+        assertThat(transactionsOf(userA.getId())).isEmpty();
         assertThat(transactionRepository.existsByUserIdAndCategoryId(userB.getId(), foodB.getId())).isFalse();
     }
 
@@ -100,7 +103,7 @@ class TransactionServiceIntegrationTest {
                 .isInstanceOf(ResourceNotFoundException.class);
         flushAndClear();
 
-        assertThat(transactionRepository.findByUserIdOrderByDateDescIdDesc(userA.getId())).isEmpty();
+        assertThat(transactionsOf(userA.getId())).isEmpty();
     }
 
     @Test
@@ -114,7 +117,7 @@ class TransactionServiceIntegrationTest {
                 .isInstanceOf(TransactionTypeMismatchException.class);
         flushAndClear();
 
-        assertThat(transactionRepository.findByUserIdOrderByDateDescIdDesc(userA.getId())).isEmpty();
+        assertThat(transactionsOf(userA.getId())).isEmpty();
     }
 
     @Test
@@ -131,8 +134,8 @@ class TransactionServiceIntegrationTest {
                 .hasMessageContaining(String.valueOf(missingId));
         flushAndClear();
 
-        assertThat(transactionRepository.findByUserIdOrderByDateDescIdDesc(missingId)).isEmpty();
-        assertThat(transactionRepository.findByUserIdOrderByDateDescIdDesc(userA.getId())).isEmpty();
+        assertThat(transactionsOf(missingId)).isEmpty();
+        assertThat(transactionsOf(userA.getId())).isEmpty();
     }
 
     // ---------- list / get ----------
@@ -148,9 +151,54 @@ class TransactionServiceIntegrationTest {
         persistTransaction("B only", "3.00", TransactionType.EXPENSE, DAY_5, foodB, userB);
         flushAndClear();
 
-        assertThat(transactionService.list(userA.getId()))
+        assertThat(transactionService.list(userA.getId(), TransactionFilter.unfiltered()))
                 .extracting(Transaction::getId)
                 .containsExactly(newA.getId(), oldA.getId());
+    }
+
+    @Test
+    void listCombinesFiltersSortAndLimitForTheUserOnly() {
+        User userA = persistUser("User A");
+        User userB = persistUser("User B");
+        Category foodA = persistCategory("Food", TransactionType.EXPENSE, userA);
+        Category salaryA = persistCategory("Salary", TransactionType.INCOME, userA);
+        Category foodB = persistCategory("Food", TransactionType.EXPENSE, userB);
+        // Out of amount order; the biggest one is also the oldest, so ordering by date would fail
+        persistTransaction("Small", "10.00", TransactionType.EXPENSE, DAY_5, foodA, userA);
+        Transaction biggest = persistTransaction("Biggest", "300.00", TransactionType.EXPENSE, DAY_1, foodA, userA);
+        persistTransaction("Medium", "50.00", TransactionType.EXPENSE, DEC_31, foodA, userA);
+        Transaction second = persistTransaction("Second", "200.00", TransactionType.EXPENSE, DAY_5, foodA, userA);
+        // Bigger than the expected ones, but each is excluded by the period, the type or the user
+        persistTransaction("November", "900.00", TransactionType.EXPENSE, NOV_30, foodA, userA);
+        persistTransaction("Payday", "3500.00", TransactionType.INCOME, DAY_5, salaryA, userA);
+        persistTransaction("B biggest", "9999.00", TransactionType.EXPENSE, DAY_5, foodB, userB);
+        flushAndClear();
+
+        List<Transaction> result = transactionService.list(userA.getId(), new TransactionFilter(
+                DAY_1, DEC_31, null, TransactionType.EXPENSE, TransactionSort.AMOUNT, 2));
+
+        assertThat(result)
+                .extracting(Transaction::getId)
+                .containsExactly(biggest.getId(), second.getId());
+        assertThat(result).allSatisfy(t -> assertThat(t.getUser().getId()).isEqualTo(userA.getId()));
+    }
+
+    @Test
+    void listReturnsEmptyForCategoryOfAnotherUser() {
+        User userA = persistUser("User A");
+        User userB = persistUser("User B");
+        Category foodA = persistCategory("Food", TransactionType.EXPENSE, userA);
+        Category foodB = persistCategory("Food", TransactionType.EXPENSE, userB);
+        persistTransaction("Supermarket", "10.50", TransactionType.EXPENSE, DAY_1, foodA, userA);
+        Transaction txB = persistTransaction("B only", "20.00", TransactionType.EXPENSE, DAY_1, foodB, userB);
+        flushAndClear();
+        TransactionFilter byCategoryOfB = new TransactionFilter(null, null, foodB.getId(), null, null, null);
+
+        assertThat(transactionService.list(userA.getId(), byCategoryOfB)).isEmpty();
+        // The category really has data: A gets nothing because of the user filter
+        assertThat(transactionService.list(userB.getId(), byCategoryOfB))
+                .extracting(Transaction::getId)
+                .containsExactly(txB.getId());
     }
 
     @Test
@@ -317,6 +365,10 @@ class TransactionServiceIntegrationTest {
     }
 
     // ---------- helpers ----------
+
+    private List<Transaction> transactionsOf(Long userId) {
+        return transactionService.list(userId, TransactionFilter.unfiltered());
+    }
 
     private void assertOriginal(Long transactionId, Long categoryId) {
         Transaction reloaded = entityManager.find(Transaction.class, transactionId);

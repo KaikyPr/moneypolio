@@ -3,6 +3,7 @@ package com.kaikypr.moneypolio.controller;
 import com.kaikypr.moneypolio.dto.TransactionRequest;
 import com.kaikypr.moneypolio.dto.TransactionResponse;
 import com.kaikypr.moneypolio.entity.Transaction;
+import com.kaikypr.moneypolio.service.TransactionFilter;
 import com.kaikypr.moneypolio.service.TransactionService;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
@@ -45,7 +46,7 @@ public class TransactionController {
 
     @GetMapping
     public List<TransactionResponse> list(@RequestHeader(ApiHeaders.USER_ID) Long userId) {
-        return transactionService.list(userId).stream()
+        return transactionService.list(userId, TransactionFilter.unfiltered()).stream()
                 .map(TransactionResponse::from)
                 .toList();
     }

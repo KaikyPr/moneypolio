@@ -9,6 +9,8 @@ import com.kaikypr.moneypolio.exception.UserNotFoundException;
 import com.kaikypr.moneypolio.repository.CategoryRepository;
 import com.kaikypr.moneypolio.repository.TransactionRepository;
 import com.kaikypr.moneypolio.repository.UserRepository;
+import org.springframework.data.domain.Limit;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -17,6 +19,11 @@ import java.util.List;
 
 @Service
 public class TransactionService {
+
+    // Both end with the id, so the order is always deterministic
+    private static final Sort BY_DATE = Sort.by(Sort.Order.desc("date"), Sort.Order.desc("id"));
+    private static final Sort BY_AMOUNT = Sort.by(
+            Sort.Order.desc("amount"), Sort.Order.desc("date"), Sort.Order.desc("id"));
 
     private final TransactionRepository transactionRepository;
     private final CategoryRepository categoryRepository;
@@ -40,8 +47,9 @@ public class TransactionService {
     }
 
     @Transactional(readOnly = true)
-    public List<Transaction> list(Long userId) {
-        return transactionRepository.findByUserIdOrderByDateDescIdDesc(userId);
+    public List<Transaction> list(Long userId, TransactionFilter filter) {
+        return transactionRepository.findFilteredByUserId(userId, filter.startDate(), filter.endDate(),
+                filter.categoryId(), filter.type(), toSort(filter.sort()), toLimit(filter.limit()));
     }
 
     @Transactional(readOnly = true)
@@ -71,6 +79,20 @@ public class TransactionService {
     @Transactional(readOnly = true)
     public BigDecimal getBalance(Long userId) {
         return transactionRepository.calculateBalanceByUserId(userId);
+    }
+
+    private static Sort toSort(TransactionSort sort) {
+        // Resolved before the switch, because a switch on null throws NullPointerException
+        TransactionSort effectiveSort = sort == null ? TransactionSort.DATE : sort;
+        // No default branch: a new enum constant without a case here fails to compile
+        return switch (effectiveSort) {
+            case DATE -> BY_DATE;
+            case AMOUNT -> BY_AMOUNT;
+        };
+    }
+
+    private static Limit toLimit(Integer limit) {
+        return limit == null ? Limit.unlimited() : Limit.of(limit);
     }
 
     private Transaction findOwned(Long userId, Long transactionId) {

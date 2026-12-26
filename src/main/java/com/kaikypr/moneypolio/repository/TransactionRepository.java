@@ -21,8 +21,6 @@ public interface TransactionRepository extends Repository<Transaction, Long> {
 
     Optional<Transaction> findByIdAndUserId(Long id, Long userId);
 
-    List<Transaction> findByUserIdOrderByDateDescIdDesc(Long userId);
-
     // A null filter means "do not filter by this". The userId is always required and never optional.
     // Both dates are inclusive. The ordering comes only from the Sort parameter.
     // The CAST exists because PostgreSQL cannot infer the type of a date parameter used only in "IS NULL".

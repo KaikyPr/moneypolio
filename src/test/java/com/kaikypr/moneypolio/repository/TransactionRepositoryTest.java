@@ -108,50 +108,6 @@ class TransactionRepositoryTest {
         assertThat(result).isEmpty();
     }
 
-    // ---------- findByUserIdOrderByDateDescIdDesc ----------
-
-    @Test
-    void listReturnsOnlyTheUsersTransactionsByDateDescThenIdDesc() {
-        User userA = persistUser("User A");
-        User userB = persistUser("User B");
-        Category foodA = persistCategory("Food", TransactionType.EXPENSE, userA);
-        Category salaryA = persistCategory("Salary", TransactionType.INCOME, userA);
-        Category foodB = persistCategory("Food", TransactionType.EXPENSE, userB);
-
-        Transaction oldest = persistExpense("Bakery", "5.00", LocalDate.of(2026, 11, 30), foodA, userA);
-        Transaction day1 = persistExpense("Supermarket", "10.50", DAY_1, foodA, userA);
-        // Two transactions on the same day: the one inserted later has the bigger id and comes first
-        Transaction day5First = persistIncome("Salary", "3500.00", DAY_5, salaryA, userA);
-        Transaction day5Second = persistExpense("Bus", "4.40", DAY_5, foodA, userA);
-        // B has the most recent transaction of all: it must not appear in A's list
-        Transaction txB = persistExpense("B only", "1.00", LocalDate.of(2026, 12, 31), foodB, userB);
-        flushAndClear();
-
-        List<Transaction> result = transactionRepository.findByUserIdOrderByDateDescIdDesc(userA.getId());
-
-        assertThat(day5Second.getId()).isGreaterThan(day5First.getId());
-        assertThat(result)
-                .extracting(Transaction::getId)
-                .containsExactly(day5Second.getId(), day5First.getId(), day1.getId(), oldest.getId())
-                .doesNotContain(txB.getId());
-        assertThat(result).allSatisfy(t -> assertThat(t.getUser().getId()).isEqualTo(userA.getId()));
-    }
-
-    @Test
-    void listReturnsEmptyForUserWithoutTransactions() {
-        User userA = persistUser("User A");
-        User userB = persistUser("User B");
-        // A has a category but no transactions
-        persistCategory("Food", TransactionType.EXPENSE, userA);
-        Category foodB = persistCategory("Food", TransactionType.EXPENSE, userB);
-        persistExpense("Supermarket", "10.50", DAY_1, foodB, userB);
-        flushAndClear();
-
-        List<Transaction> result = transactionRepository.findByUserIdOrderByDateDescIdDesc(userA.getId());
-
-        assertThat(result).isNotNull().isEmpty();
-    }
-
     // ---------- findFilteredByUserId ----------
 
     @Test
@@ -175,6 +131,22 @@ class TransactionRepositoryTest {
 
         assertThat(day5Second.getId()).isGreaterThan(day5First.getId());
         assertExactlyInOrder(result, userA, day5Second, day5First, day1, oldest);
+    }
+
+    @Test
+    void filteredReturnsEmptyForUserWithoutTransactions() {
+        User userA = persistUser("User A");
+        User userB = persistUser("User B");
+        // A has a category but no transactions
+        persistCategory("Food", TransactionType.EXPENSE, userA);
+        Category foodB = persistCategory("Food", TransactionType.EXPENSE, userB);
+        persistExpense("Supermarket", "10.50", DAY_1, foodB, userB);
+        flushAndClear();
+
+        List<Transaction> result = transactionRepository.findFilteredByUserId(
+                userA.getId(), null, null, null, null, BY_DATE, Limit.unlimited());
+
+        assertThat(result).isNotNull().isEmpty();
     }
 
     @Test

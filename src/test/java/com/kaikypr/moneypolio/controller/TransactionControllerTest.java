@@ -8,6 +8,7 @@ import com.kaikypr.moneypolio.exception.ResourceNotFoundException;
 import com.kaikypr.moneypolio.exception.TransactionTypeMismatchException;
 import com.kaikypr.moneypolio.exception.UserNotFoundException;
 import com.kaikypr.moneypolio.service.TransactionCommand;
+import com.kaikypr.moneypolio.service.TransactionFilter;
 import com.kaikypr.moneypolio.service.TransactionService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -274,7 +275,7 @@ class TransactionControllerTest {
 
     @Test
     void listReturns200WithTheTransactionsInTheServiceOrder() throws Exception {
-        when(transactionService.list(1L)).thenReturn(List.of(
+        when(transactionService.list(1L, TransactionFilter.unfiltered())).thenReturn(List.of(
                 transaction(2L, new TransactionCommand("Salary", new BigDecimal("1000.00"),
                         TransactionType.INCOME, LocalDate.of(2026, 12, 5), 21L)),
                 transaction(1L, VALID_COMMAND)));
@@ -298,7 +299,7 @@ class TransactionControllerTest {
 
     @Test
     void listReturns200WithAnEmptyArray() throws Exception {
-        when(transactionService.list(1L)).thenReturn(List.of());
+        when(transactionService.list(1L, TransactionFilter.unfiltered())).thenReturn(List.of());
 
         mockMvc.perform(get(BASE_URL).header(ApiHeaders.USER_ID, USER_ID))
                 .andExpect(status().isOk())
