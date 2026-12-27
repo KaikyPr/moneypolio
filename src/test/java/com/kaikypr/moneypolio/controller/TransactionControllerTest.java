@@ -10,7 +10,13 @@ import com.kaikypr.moneypolio.exception.UserNotFoundException;
 import com.kaikypr.moneypolio.service.TransactionCommand;
 import com.kaikypr.moneypolio.service.TransactionFilter;
 import com.kaikypr.moneypolio.service.TransactionService;
+import com.kaikypr.moneypolio.service.TransactionSort;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.http.MediaType;
@@ -22,6 +28,7 @@ import org.springframework.test.web.servlet.ResultActions;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.stream.Stream;
 
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
@@ -58,6 +65,9 @@ class TransactionControllerTest {
     private static final String USER_ID = "1";
     private static final Long TRANSACTION_ID = 30L;
     private static final Long CATEGORY_ID = 20L;
+
+    private static final LocalDate DEC_1 = LocalDate.of(2026, 12, 1);
+    private static final LocalDate DEC_31 = LocalDate.of(2026, 12, 31);
 
     private static final String VALID_JSON = """
             {"description": "Lunch", "amount": 25.50, "type": "EXPENSE",
@@ -314,6 +324,98 @@ class TransactionControllerTest {
         verifyNoInteractions(transactionService);
     }
 
+    @Test
+    void listReturns400ForAnUnknownTypeWithoutExposingJavaClassNames() throws Exception {
+        expectSingleFieldError(getList("type=OTHER"), "type")
+                .andExpect(jsonPath("$.errors[0].message").value("invalid value"))
+                .andExpect(content().string(not(containsString("com.kaikypr"))))
+                .andExpect(content().string(not(containsString("java."))));
+    }
+
+    @ParameterizedTest
+    @MethodSource("validQueriesAndFilters")
+    void listPassesTheConvertedParametersToTheService(String query, TransactionFilter expected) throws Exception {
+        when(transactionService.list(1L, expected)).thenReturn(List.of(transaction(TRANSACTION_ID, VALID_COMMAND)));
+
+        getList(query)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].id").value(TRANSACTION_ID));
+
+        verify(transactionService).list(1L, expected);
+    }
+
+    private static Stream<Arguments> validQueriesAndFilters() {
+        return Stream.of(
+                // Every parameter
+                Arguments.of("startDate=2026-12-01&endDate=2026-12-31&categoryId=20&type=EXPENSE&sort=AMOUNT&limit=5",
+                        new TransactionFilter(DEC_1, DEC_31, 20L, TransactionType.EXPENSE, TransactionSort.AMOUNT, 5)),
+                // Each parameter alone (a single date is an open interval)
+                Arguments.of("startDate=2026-12-01", new TransactionFilter(DEC_1, null, null, null, null, null)),
+                Arguments.of("endDate=2026-12-31", new TransactionFilter(null, DEC_31, null, null, null, null)),
+                Arguments.of("categoryId=20", new TransactionFilter(null, null, 20L, null, null, null)),
+                Arguments.of("type=INCOME", new TransactionFilter(null, null, null, TransactionType.INCOME, null, null)),
+                Arguments.of("sort=DATE", new TransactionFilter(null, null, null, null, TransactionSort.DATE, null)),
+                // Limit boundaries
+                Arguments.of("limit=1", new TransactionFilter(null, null, null, null, null, 1)),
+                Arguments.of("limit=100", new TransactionFilter(null, null, null, null, null, 100)),
+                // Same start and end date
+                Arguments.of("startDate=2026-12-01&endDate=2026-12-01",
+                        new TransactionFilter(DEC_1, DEC_1, null, null, null, null)),
+                // Empty values count as absent, and unknown parameters (lowercase "i") are ignored
+                Arguments.of("type=&limit=&startDate=", TransactionFilter.unfiltered()),
+                Arguments.of("categoryid=5", TransactionFilter.unfiltered()));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "startDate=2026-02-30, startDate",
+            "startDate=01/12/2026, startDate",
+            "startDate=12/01/26, startDate",
+            "endDate=2026-13-01, endDate",
+            "endDate=12/01/26, endDate",
+            "categoryId=abc, categoryId",
+            "type=expense, type",
+            "sort=VALUE, sort",
+            "sort=amount, sort",
+            "limit=abc, limit",
+            "limit=99999999999, limit"
+    })
+    void listReturns400WhenAParameterCannotBeConverted(String query, String field) throws Exception {
+        expectSingleFieldError(getList(query), field)
+                .andExpect(jsonPath("$.errors[0].message").value("invalid value"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, -1, 101})
+    void listReturns400WhenTheLimitIsOutOfRange(int limit) throws Exception {
+        // Not the fixed conversion text: this message comes from Bean Validation
+        expectSingleFieldError(getList("limit=" + limit), "limit")
+                .andExpect(jsonPath("$.errors[0].message").value(not("invalid value")));
+    }
+
+    @Test
+    void listReturns400WhenThePeriodIsInverted() throws Exception {
+        expectSingleFieldError(getList("startDate=2026-12-31&endDate=2026-12-01"), "periodValid")
+                .andExpect(jsonPath("$.errors[0].message").value("startDate must not be after endDate"));
+    }
+
+    @Test
+    void listReportsEveryConversionErrorSortedByField() throws Exception {
+        expectValidationProblem(getList("type=OTHER&limit=abc"))
+                .andExpect(jsonPath("$.errors[*].field", contains("limit", "type")))
+                .andExpect(jsonPath("$.errors[*].message", contains("invalid value", "invalid value")));
+
+        verifyNoInteractions(transactionService);
+    }
+
+    @Test
+    void listWithFiltersReturns400WithoutTheUserIdHeader() throws Exception {
+        expectProblem(mockMvc.perform(get(BASE_URL + "?type=EXPENSE")), 400);
+
+        verifyNoInteractions(transactionService);
+    }
+
     // ---------- GET by id ----------
 
     @Test
@@ -446,6 +548,13 @@ class TransactionControllerTest {
     }
 
     // ---------- helpers ----------
+
+    /** Accept-Language is fixed because the Bean Validation messages follow the client's language. */
+    private ResultActions getList(String query) throws Exception {
+        return mockMvc.perform(get(BASE_URL + "?" + query)
+                .header(ApiHeaders.USER_ID, USER_ID)
+                .header("Accept-Language", "en"));
+    }
 
     private ResultActions postJson(String json) throws Exception {
         return mockMvc.perform(post(BASE_URL)

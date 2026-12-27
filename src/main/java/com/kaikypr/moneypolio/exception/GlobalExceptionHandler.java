@@ -8,6 +8,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -57,13 +58,18 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
         // Bean Validation does not guarantee the order of errors; a fixed order keeps responses deterministic
         List<InvalidField> errors = ex.getBindingResult().getFieldErrors().stream()
-                .map(error -> new InvalidField(error.getField(), error.getDefaultMessage()))
+                .map(error -> new InvalidField(error.getField(), messageOf(error)))
                 .sorted(Comparator.comparing(InvalidField::field)
                         .thenComparing(InvalidField::message, Comparator.nullsFirst(Comparator.naturalOrder())))
                 .toList();
         problemDetail.setProperty("errors", errors);
 
         return handleExceptionInternal(ex, problemDetail, headers, status, request);
+    }
+
+    private static @Nullable String messageOf(FieldError error) {
+        // The default message of a conversion error (@ModelAttribute only) exposes Java class names
+        return error.isBindingFailure() ? "invalid value" : error.getDefaultMessage();
     }
 
     // Fallback for anything not handled above. Never expose ex.getMessage(): it may contain SQL or internals
