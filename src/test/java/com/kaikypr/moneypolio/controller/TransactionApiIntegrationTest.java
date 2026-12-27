@@ -3,6 +3,8 @@ package com.kaikypr.moneypolio.controller;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -366,7 +368,238 @@ class TransactionApiIntegrationTest {
         assertThat(countTransactionsOfUser(existing)).isZero();
     }
 
+    // ---------- list filters ----------
+
+    @Test
+    void listReturnsTheFiveBiggestExpensesOfDecember() throws Exception {
+        Long userA = insertUser("User A");
+        Long userB = insertUser("User B");
+        Long foodA = createCategory(userA, "Food", "EXPENSE");
+        Long homeA = createCategory(userA, "Home", "EXPENSE");
+        Long salaryA = createCategory(userA, "Salary", "INCOME");
+        Long foodB = createCategory(userB, "Food", "EXPENSE");
+
+        // Neither the ids nor the dates follow the amounts, so only a sort by amount gives the right order
+        Long third = createTransaction(userA, "Third", "500.00", "EXPENSE", "2026-12-31", foodA);
+        Long first = createTransaction(userA, "First", "700.00", "EXPENSE", "2026-12-10", homeA);
+        createTransaction(userA, "Seventh", "100.00", "EXPENSE", "2026-12-30", foodA);
+        // Tie on the 5th position: only one fits in the limit. The most recent date has the LOWER id,
+        // so a tie-break by id alone would pick the wrong one
+        Long tieWithRecentDate = createTransaction(userA, "Tie, recent", "300.00", "EXPENSE", "2026-12-20", homeA);
+        createTransaction(userA, "Tie, older", "300.00", "EXPENSE", "2026-12-05", foodA);
+        Long fourth = createTransaction(userA, "Fourth", "400.00", "EXPENSE", "2026-12-01", foodA);
+        Long second = createTransaction(userA, "Second", "600.00", "EXPENSE", "2026-12-15", foodA);
+
+        // Each of these would be at the top of the list if its filter did not work
+        createTransaction(userA, "November", "8000.00", "EXPENSE", "2026-11-30", foodA);
+        createTransaction(userA, "January", "8000.00", "EXPENSE", "2027-01-01", foodA);
+        createTransaction(userA, "Salary", "9000.00", "INCOME", "2026-12-05", salaryA);
+        createTransaction(userB, "Rent of B", "9999.00", "EXPENSE", "2026-12-10", foodB);
+
+        list(userA, "type=EXPENSE&startDate=2026-12-01&endDate=2026-12-31&sort=AMOUNT&limit=5")
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$[*].id", contains(first.intValue(), second.intValue(), third.intValue(),
+                        fourth.intValue(), tieWithRecentDate.intValue())))
+                // LAZY proof for the filtered query: every categoryId comes from an uninitialized proxy
+                .andExpect(jsonPath("$[*].categoryId", contains(homeA.intValue(), foodA.intValue(),
+                        foodA.intValue(), foodA.intValue(), homeA.intValue())));
+    }
+
+    @Test
+    void filteredListOfAnotherUserShowsOnlyThatUsersTransactions() throws Exception {
+        Long userA = insertUser("User A");
+        Long userB = insertUser("User B");
+        Long foodA = createCategory(userA, "Food", "EXPENSE");
+        Long foodB = createCategory(userB, "Food", "EXPENSE");
+        createTransaction(userA, "Rent of A", "9999.00", "EXPENSE", "2026-12-10", foodA);
+        Long smallB = createTransaction(userB, "Small", "10.00", "EXPENSE", "2026-12-20", foodB);
+        Long bigB = createTransaction(userB, "Big", "50.00", "EXPENSE", "2026-12-10", foodB);
+        createTransaction(userA, "Car of A", "30.00", "EXPENSE", "2026-12-15", foodA);
+
+        // Same URL as the test above, now with B's header: the limit has room for A's rows if they leaked
+        list(userB, "type=EXPENSE&startDate=2026-12-01&endDate=2026-12-31&sort=AMOUNT&limit=5")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].id", contains(bigB.intValue(), smallB.intValue())))
+                .andExpect(jsonPath("$[*].categoryId", contains(foodB.intValue(), foodB.intValue())));
+    }
+
+    @Test
+    void periodFilterIncludesBothBoundaryDays() throws Exception {
+        Long userId = insertUser("User A");
+        Long food = createCategory(userId, "Food", "EXPENSE");
+        createTransaction(userId, "Day before", "10.00", "EXPENSE", "2026-11-30", food);
+        Long firstDay = createTransaction(userId, "First day", "10.00", "EXPENSE", "2026-12-01", food);
+        Long lastDay = createTransaction(userId, "Last day", "10.00", "EXPENSE", "2026-12-31", food);
+        createTransaction(userId, "Day after", "10.00", "EXPENSE", "2027-01-01", food);
+
+        list(userId, "startDate=2026-12-01&endDate=2026-12-31")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].id", contains(lastDay.intValue(), firstDay.intValue())))
+                .andExpect(jsonPath("$[*].date", contains("2026-12-31", "2026-12-01")));
+    }
+
+    @Test
+    void filteringByAnotherUsersCategoryAndByAMissingCategoryLookTheSame() throws Exception {
+        Long userA = insertUser("User A");
+        Long userB = insertUser("User B");
+        Long foodA = createCategory(userA, "Food", "EXPENSE");
+        Long foodB = createCategory(userB, "Food", "EXPENSE");
+        createTransaction(userA, "Lunch of A", "25.50", "EXPENSE", "2026-12-10", foodA);
+        Long olderB = createTransaction(userB, "Older", "10.00", "EXPENSE", "2026-12-10", foodB);
+        Long newerB = createTransaction(userB, "Newer", "20.00", "EXPENSE", "2026-12-11", foodB);
+        // IDENTITY values only grow, so this id is not assigned while the test runs
+        Long missingId = foodB + 1_000_000L;
+
+        MvcResult otherUsers = list(userA, "categoryId=" + foodB).andExpect(status().isOk()).andReturn();
+        MvcResult missing = list(userA, "categoryId=" + missingId).andExpect(status().isOk()).andReturn();
+
+        assertThat(otherUsers.getResponse().getContentAsString()).isEqualTo("[]");
+        assertThat(otherUsers.getResponse().getContentAsByteArray())
+                .isEqualTo(missing.getResponse().getContentAsByteArray());
+        assertThat(otherUsers.getResponse().getContentType()).isEqualTo(missing.getResponse().getContentType());
+
+        // The filter does work for the owner, so A's empty list really comes from the isolation
+        list(userB, "categoryId=" + foodB)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].id", contains(newerB.intValue(), olderB.intValue())));
+    }
+
+    @Test
+    void categoryAndTypeThatDoNotMatchReturnAnEmptyList() throws Exception {
+        Long userId = insertUser("User A");
+        Long food = createCategory(userId, "Food", "EXPENSE");
+        Long salary = createCategory(userId, "Salary", "INCOME");
+        Long lunch = createTransaction(userId, "Lunch", "25.50", "EXPENSE", "2026-12-10", food);
+        createTransaction(userId, "Salary", "1000.00", "INCOME", "2026-12-05", salary);
+
+        list(userId, "categoryId=" + food + "&type=INCOME")
+                .andExpect(status().isOk())
+                .andExpect(content().string("[]"));
+
+        // The same category with its own type is not empty
+        list(userId, "categoryId=" + food + "&type=EXPENSE")
+                .andExpect(jsonPath("$[*].id", contains(lunch.intValue())));
+    }
+
+    @Test
+    void listWithoutParametersIsIdenticalToSortByDate() throws Exception {
+        Long userId = insertUser("User A");
+        Long food = createCategory(userId, "Food", "EXPENSE");
+        Long salary = createCategory(userId, "Salary", "INCOME");
+        // The biggest amount has the oldest date, so sorting by amount would give another order
+        Long middle = createTransaction(userId, "Middle", "20.00", "EXPENSE", "2026-12-10", food);
+        Long newest = createTransaction(userId, "Newest", "5.00", "EXPENSE", "2027-01-01", food);
+        Long oldest = createTransaction(userId, "Oldest", "1000.00", "INCOME", "2026-11-30", salary);
+        Long sameDateAsMiddle = createTransaction(userId, "Same date", "10.00", "EXPENSE", "2026-12-10", food);
+
+        String withoutParameters = mockMvc.perform(get(TRANSACTIONS).header(ApiHeaders.USER_ID, userId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].id", contains(newest.intValue(), sameDateAsMiddle.intValue(),
+                        middle.intValue(), oldest.intValue())))
+                .andReturn().getResponse().getContentAsString();
+        String sortedByDate = list(userId, "sort=DATE")
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat(sortedByDate).isEqualTo(withoutParameters);
+    }
+
+    @Test
+    void filteredListHasTwoDecimalsAndOnlyTheDocumentedFields() throws Exception {
+        String email = uniqueEmail();
+        Long userId = insertUser("User A", email);
+        Long food = createCategory(userId, "Food", "EXPENSE");
+        createTransaction(userId, "Dinner", "40", "EXPENSE", "2026-12-10", food);
+        createTransaction(userId, "Snack", "7.5", "EXPENSE", "2026-12-11", food);
+
+        String json = list(userId, "type=EXPENSE&categoryId=" + food + "&sort=AMOUNT&limit=2")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(2)))
+                // Raw body: jsonPath would read 40.00 as a number and lose the decimals
+                .andExpect(content().string(containsString("\"amount\":40.00")))
+                .andExpect(content().string(containsString("\"amount\":7.50")))
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat(json).doesNotContain(email, "\"Food\"", "hashed-password", "passwordHash");
+        Map<String, Object> firstItem = JsonPath.read(json, "$[0]");
+        assertResponseShape(JsonPath.parse(firstItem).jsonString(), email);
+    }
+
+    @Test
+    void filteredListOfAMissingUserIsEmpty() throws Exception {
+        Long existing = insertUser("User A");
+        Long food = createCategory(existing, "Food", "EXPENSE");
+        createTransaction(existing, "Lunch", "25.50", "EXPENSE", "2026-12-10", food);
+
+        list(existing + 1_000_000L, "type=EXPENSE&limit=5")
+                .andExpect(status().isOk())
+                .andExpect(content().string("[]"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "startDate=2026-12-31&endDate=2026-12-01, periodValid",
+            "limit=0, limit",
+            "limit=101, limit",
+            "type=OTHER, type"
+    })
+    void invalidFilterReturns400AndChangesNothing(String query, String field) throws Exception {
+        Long userId = insertUser("User A");
+        Long food = createCategory(userId, "Food", "EXPENSE");
+        createTransaction(userId, "Lunch", "25.50", "EXPENSE", "2026-12-10", food);
+        createTransaction(userId, "Dinner", "40.00", "EXPENSE", "2026-12-15", food);
+        String before = listWithoutParameters(userId);
+
+        list(userId, query)
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.detail").value("Validation failed for one or more fields"))
+                .andExpect(jsonPath("$.errors[*].field", contains(field)))
+                .andExpect(content().string(not(containsString("com.kaikypr"))))
+                .andExpect(content().string(not(containsString("java."))));
+
+        assertThat(listWithoutParameters(userId)).isEqualTo(before);
+        assertThat(countTransactionsOfUser(userId)).isEqualTo(2);
+    }
+
+    @Test
+    void unknownTypeInTheFilterIsReportedWithAFixedMessage() throws Exception {
+        Long userId = insertUser("User A");
+
+        list(userId, "type=OTHER")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors[*].field", contains("type")))
+                .andExpect(jsonPath("$.errors[*].message", contains("invalid value")));
+    }
+
+    // Depends on the validator configured by Spring Boot: a standaloneSetup reports both errors
+    @Test
+    void conversionErrorInTheFilterHidesValidationErrors() throws Exception {
+        Long userId = insertUser("User A");
+
+        list(userId, "type=OTHER&limit=0")
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errors", hasSize(1)))
+                .andExpect(jsonPath("$.errors[0].field").value("type"))
+                .andExpect(jsonPath("$.errors[0].message").value("invalid value"))
+                .andExpect(content().string(not(containsString("limit"))));
+    }
+
     // ---------- helpers ----------
+
+    // The query is written in full, like in a real URL
+    private ResultActions list(Long userId, String query) throws Exception {
+        return mockMvc.perform(get(TRANSACTIONS + "?" + query).header(ApiHeaders.USER_ID, userId));
+    }
+
+    private String listWithoutParameters(Long userId) throws Exception {
+        return mockMvc.perform(get(TRANSACTIONS).header(ApiHeaders.USER_ID, userId))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+    }
 
     private void assertResponseShape(String json, String email) {
         Map<String, Object> fields = JsonPath.read(json, "$");

@@ -1,6 +1,6 @@
 # API REST
 
-Referência dos endpoints do Moneypólio ao fim da Fase 3 (CRUD básico).
+Referência dos endpoints do Moneypólio: a Fase 3 (CRUD básico) e os filtros da listagem de transações, da Fase 4.
 
 > [!WARNING]
 > **`X-User-Id` é temporário e inseguro: qualquer cliente pode se passar por outro usuário. Ele é removido na Fase 5, quando o id passa a vir do token JWT.**
@@ -16,6 +16,7 @@ Referência dos endpoints do Moneypólio ao fim da Fase 3 (CRUD básico).
 - **Tipos (`type`):** `INCOME` (receita) ou `EXPENSE` (despesa).
 - **Valores (`amount`, `balance`):** número JSON com até 10 dígitos inteiros e 2 casas decimais. As respostas sempre trazem 2 casas (`25.50`, `0.00`).
 - **Datas (`date`):** formato ISO `AAAA-MM-DD`, por exemplo `2026-12-01`.
+- **Parâmetros de consulta:** são opcionais, e um valor vazio (`?type=`) vale como ausente. Nomes desconhecidos são ignorados, sem erro (por exemplo, `categoryid`, com i minúsculo). Valores de enum diferenciam maiúsculas: `EXPENSE` é aceito, `expense` não.
 - **Erros:** sempre no formato `ProblemDetail` (seção 6).
 
 Códigos de sucesso:
@@ -36,7 +37,7 @@ Códigos de sucesso:
 | `PATCH`  | `/api/categories/{id}`   | Renomeia uma categoria           | 200     |
 | `DELETE` | `/api/categories/{id}`   | Exclui uma categoria             | 204     |
 | `POST`   | `/api/transactions`      | Cria uma transação               | 201     |
-| `GET`    | `/api/transactions`      | Lista as transações do usuário   | 200     |
+| `GET`    | `/api/transactions`      | Lista as transações do usuário, com filtros opcionais | 200     |
 | `GET`    | `/api/transactions/{id}` | Busca uma transação              | 200     |
 | `PUT`    | `/api/transactions/{id}` | Substitui todos os campos        | 200     |
 | `DELETE` | `/api/transactions/{id}` | Exclui uma transação             | 204     |
@@ -222,7 +223,9 @@ Content-Type: application/json
 
 ### 4.2. `GET /api/transactions`
 
-Lista as transações do usuário, da data mais recente para a mais antiga; na mesma data, a criada por último vem primeiro (`date` desc, `id` desc). Sem transações, devolve `[]`.
+Lista as transações do usuário. Todos os parâmetros de consulta são opcionais.
+
+**Sem parâmetros:** devolve todas as transações, da data mais recente para a mais antiga; na mesma data, a criada por último vem primeiro (`date` desc, `id` desc). Sem transações, devolve `[]`.
 
 **Resposta:** `200 OK`.
 
@@ -233,7 +236,68 @@ Lista as transações do usuário, da data mais recente para a mais antiga; na m
 ]
 ```
 
-Ainda não há filtros (por período ou por categoria) nem paginação.
+**Parâmetros de consulta:**
+
+| Parâmetro    | Tipo   | Valores aceitos       | Padrão     | Regra                                                                   |
+| ------------ | ------ | --------------------- | ---------- | ----------------------------------------------------------------------- |
+| `startDate`  | data   | `AAAA-MM-DD`          | Sem filtro | Transações a partir desta data, inclusive. Não pode ser depois de `endDate`. |
+| `endDate`    | data   | `AAAA-MM-DD`          | Sem filtro | Transações até esta data, inclusive.                                    |
+| `categoryId` | número | Id de uma categoria   | Sem filtro | Só as transações desta categoria.                                       |
+| `type`       | texto  | `INCOME` ou `EXPENSE` | Sem filtro | Só as transações deste tipo.                                            |
+| `sort`       | texto  | `DATE` ou `AMOUNT`    | `DATE`     | Campo da ordenação, sempre decrescente.                                 |
+| `limit`      | número | De 1 a 100            | Sem limite | Quantidade máxima de transações na resposta.                            |
+
+**Combinação:** todos os filtros se combinam com E: a transação só aparece se atender a todos os que foram enviados. As datas podem ser usadas juntas ou separadas; só `startDate`, por exemplo, traz tudo a partir daquele dia.
+
+**Ordenação:**
+
+- `DATE`: `date` desc e, no empate, `id` desc.
+- `AMOUNT`: `amount` desc e, no empate, `date` desc e depois `id` desc.
+
+O `limit` é aplicado depois da ordenação: `sort=AMOUNT&limit=5` traz os 5 maiores valores. Não há paginação, só o `limit`: não existe parâmetro para pedir a "próxima página".
+
+**Exemplos:**
+
+| Consulta                        | URL                                                                                                 |
+| ------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Só um período                   | `/api/transactions?startDate=2026-12-01&endDate=2026-12-31`                                         |
+| Só uma categoria                | `/api/transactions?categoryId=20`                                                                   |
+| Receitas desde uma data         | `/api/transactions?type=INCOME&startDate=2026-12-01`                                                |
+| Os 5 maiores gastos de um mês   | `/api/transactions?type=EXPENSE&startDate=2026-12-01&endDate=2026-12-31&sort=AMOUNT&limit=5`        |
+
+**Quando a resposta é `[]`, e não um erro:**
+
+- O `categoryId` é de outro usuário ou não existe. A resposta é a mesma nos dois casos, para não revelar dados de outros usuários (mesma lógica da nota da seção 3.3).
+- O `categoryId` é de uma categoria de tipo diferente do `type` pedido.
+- O `X-User-Id` é de um usuário que não existe (ver seção 5).
+
+**Erros:** todos os erros dos parâmetros são `400`, com o `detail` `Validation failed for one or more fields` e a lista `errors`:
+
+| Quando                                                                                                                          | `field`            | `message`                                                                                      |
+| ------------------------------------------------------------------------------------------------------------------------------- | ------------------ | ---------------------------------------------------------------------------------------------- |
+| O valor não converte: data inválida ou em outro formato, número inválido ou grande demais, enum desconhecido ou em minúsculas. | O nome do parâmetro | `invalid value`                                                                                |
+| `limit` fora de 1 a 100.                                                                                                        | `limit`            | Mensagem do Bean Validation, como `must be greater than or equal to 1`.                         |
+| `startDate` depois de `endDate`.                                                                                                | `periodValid`      | `startDate must not be after endDate`                                                          |
+
+`periodValid` não é um parâmetro: o nome vem da regra que compara as duas datas.
+
+Exemplo, para `GET /api/transactions?startDate=2026-12-31&endDate=2026-12-01`:
+
+```json
+{
+  "detail": "Validation failed for one or more fields",
+  "status": 400,
+  "title": "Bad Request",
+  "errors": [
+    {"field": "periodValid", "message": "startDate must not be after endDate"}
+  ]
+}
+```
+
+**Um erro de conversão esconde os erros de validação.** Se algum valor não converte, as regras de `limit` e de período não são avaliadas: `?type=OTHER&limit=0` devolve só o erro de `type`, e o de `limit` aparece depois que o `type` é corrigido. Vários erros de conversão aparecem juntos, ordenados pelo nome do campo.
+
+> [!WARNING]
+> **Comportamento conhecido: cabeçalhos HTTP também preenchem os filtros.** Quando um parâmetro não está na URL, o Spring usa o valor de um cabeçalho com o mesmo nome, se houver (um cabeçalho `type`, por exemplo). Isso não faz parte do contrato da API, não deve ser usado e está registrado na [issue #22](https://github.com/KaikyPr/moneypolio/issues/22).
 
 ### 4.3. `GET /api/transactions/{id}`
 
@@ -342,17 +406,19 @@ Exemplo de erro de validação (`400`), num `POST /api/transactions` sem `catego
 ```
 
 - A lista `errors` traz todos os campos inválidos de uma vez, ordenados pelo nome do campo (e, no mesmo campo, pela mensagem), para que a resposta seja sempre a mesma.
-- O texto de `message` vem do Bean Validation e segue o idioma do cabeçalho `Accept-Language`. Sem esse cabeçalho, usa o idioma da JVM; numa máquina em português, por exemplo, `"não deve estar em branco"`. Os exemplos acima usam `Accept-Language: en`.
-- Os erros `400` que não são de validação (cabeçalho ausente, JSON malformado, `type` desconhecido) não têm a lista `errors`, só o `detail`.
+- O texto de `message` vem do Bean Validation e segue o idioma do cabeçalho `Accept-Language`. Sem esse cabeçalho, usa o idioma da JVM; numa máquina em português, por exemplo, `"não deve estar em branco"`. Os exemplos acima usam `Accept-Language: en`. Duas mensagens dos parâmetros de consulta são fixas e não mudam com o idioma: `invalid value` e `startDate must not be after endDate`.
+- No corpo JSON, um valor que não converte (`type` desconhecido, `date` fora do formato) ou um JSON malformado não gera a lista `errors`, só o `detail`. O mesmo vale para o `X-User-Id` ausente ou não numérico e para o `id` da URL não numérico.
+- Nos parâmetros de consulta, um valor que não converte responde como um erro de validação: tem a lista `errors`, com `message` igual a `invalid value`.
 
 ### 6.2. Tabela de erros
 
 | Código | Causa                                                                                                     | Exemplo de `detail`                                                    |
 | ------ | --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| 400    | Validação do corpo falhou (Bean Validation).                                                              | `Validation failed for one or more fields`                             |
+| 400    | Validação do corpo ou dos parâmetros de consulta falhou (Bean Validation). Com `errors`.                  | `Validation failed for one or more fields`                             |
+| 400    | Valor de parâmetro de consulta que não converte. Com `errors`.                                            | `Validation failed for one or more fields`                             |
 | 400    | Cabeçalho `X-User-Id` ausente.                                                                            | `Required header 'X-User-Id' is not present.`                          |
 | 400    | Cabeçalho `X-User-Id` ou `id` da URL não numérico.                                                        | `Failed to convert 'X-User-Id' with value: 'abc'`                      |
-| 400    | JSON malformado, `type` desconhecido ou `date` fora do formato.                                           | `Failed to read request`                                               |
+| 400    | No corpo: JSON malformado, `type` desconhecido ou `date` fora do formato. Sem `errors`.                   | `Failed to read request`                                               |
 | 404    | Recurso não existe ou é de outro usuário (`ResourceNotFoundException`).                                   | `Category 20 not found`                                                |
 | 404    | Usuário do `X-User-Id` não existe (`UserNotFoundException`). Passa a ser `401` na Fase 5.                 | `User 1 not found`                                                     |
 | 405    | Verbo não suportado na URL. A resposta traz o cabeçalho `Allow` com os verbos aceitos.                    | `Method 'PUT' is not supported.`                                       |

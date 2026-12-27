@@ -1,5 +1,6 @@
 package com.kaikypr.moneypolio.controller;
 
+import com.kaikypr.moneypolio.dto.TransactionFilterRequest;
 import com.kaikypr.moneypolio.dto.TransactionRequest;
 import com.kaikypr.moneypolio.dto.TransactionResponse;
 import com.kaikypr.moneypolio.entity.Transaction;
@@ -8,6 +9,7 @@ import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -44,8 +46,9 @@ public class TransactionController {
     }
 
     @GetMapping
-    public List<TransactionResponse> list(@RequestHeader(ApiHeaders.USER_ID) Long userId) {
-        return transactionService.list(userId).stream()
+    public List<TransactionResponse> list(@RequestHeader(ApiHeaders.USER_ID) Long userId,
+                                          @Valid @ModelAttribute TransactionFilterRequest filter) {
+        return transactionService.list(userId, filter.toFilter()).stream()
                 .map(TransactionResponse::from)
                 .toList();
     }

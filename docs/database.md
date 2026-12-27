@@ -139,12 +139,12 @@ Além dos índices criados automaticamente, a tabela `transactions` tem dois ín
 
 | Índice                          | Colunas           | Consultas atendidas                                                                                      | Métodos de repository                                                                          |
 | ------------------------------- | ----------------- | -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `idx_transactions_user_id_date` | `(user_id, date)` | Listar as transações de um usuário, filtrar por período e ordenar por data; calcular o saldo do usuário. | `TransactionRepository.findByUserIdOrderByDateDescIdDesc`, `TransactionRepository.calculateBalanceByUserId` |
+| `idx_transactions_user_id_date` | `(user_id, date)` | Listar as transações de um usuário, filtrar por período e ordenar por data; calcular o saldo do usuário. | `TransactionRepository.findFilteredByUserId`, `TransactionRepository.calculateBalanceByUserId` |
 | `idx_transactions_category_id`  | `(category_id)`   | Buscar as transações de uma categoria e verificar se uma categoria tem transações antes de excluí-la.     | `TransactionRepository.existsByUserIdAndCategoryId`                                            |
 
 `PRIMARY KEY` e `UNIQUE` já criam um índice sozinhos. Por isso não há índices extras para `id`, para `users.email` nem para `categories (user_id, name, type)`. Esse último também atende às consultas de categorias por usuário (`CategoryRepository.findByUserIdOrderByNameAscTypeAsc` e `CategoryRepository.existsByUserIdAndNameAndType`), porque `user_id` é a primeira coluna do índice. As buscas por id (`findByIdAndUserId` e `UserRepository.findById`) usam a chave primária.
 
-Ainda não existe método para filtrar transações por período nem para buscar as transações de uma categoria; essas consultas citadas na tabela são de tarefas futuras.
+Os filtros por período e por categoria ficam no `TransactionRepository.findFilteredByUserId`, que sempre filtra por `user_id`. O índice `(user_id, date)` atende à listagem e ao filtro por período. No filtro por categoria, a escolha do índice depende do planejador do PostgreSQL e não foi medida.
 
 ## 7. Convenção de nomes
 

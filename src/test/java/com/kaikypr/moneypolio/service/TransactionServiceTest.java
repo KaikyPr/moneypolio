@@ -13,15 +13,21 @@ import com.kaikypr.moneypolio.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Limit;
+import org.springframework.data.domain.Sort;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -30,6 +36,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -141,12 +148,73 @@ class TransactionServiceTest {
 
     // ---------- list / get ----------
 
-    @Test
-    void listReturnsTheTransactionsOfTheGivenUser() {
-        List<Transaction> transactions = List.of(newExpense());
-        when(transactionRepository.findByUserIdOrderByDateDescIdDesc(USER_ID)).thenReturn(transactions);
+    // The stubs use exact arguments. With strict stubs, a call with any other argument fails with
+    // PotentialStubbingProblem, which prints the expected and the actual arguments side by side.
+    // The expected Sort is written out in full, so a mistake in the service constants is detected.
 
-        assertThat(transactionService.list(USER_ID)).isSameAs(transactions);
+    @Test
+    void listWithoutFiltersPassesOnlyTheUserSortedByDateWithoutLimit() {
+        List<Transaction> transactions = List.of(newExpense());
+        when(transactionRepository.findFilteredByUserId(USER_ID, null, null, null, null,
+                Sort.by(Sort.Order.desc("date"), Sort.Order.desc("id")), Limit.unlimited()))
+                .thenReturn(transactions);
+
+        assertThat(transactionService.list(USER_ID, TransactionFilter.unfiltered())).isSameAs(transactions);
+    }
+
+    @Test
+    void listPassesTheFiltersUnchanged() {
+        List<Transaction> transactions = List.of(newExpense());
+        when(transactionRepository.findFilteredByUserId(USER_ID, DAY_1, DAY_5, CATEGORY_ID, TransactionType.EXPENSE,
+                Sort.by(Sort.Order.desc("date"), Sort.Order.desc("id")), Limit.unlimited()))
+                .thenReturn(transactions);
+
+        assertThat(transactionService.list(USER_ID, new TransactionFilter(
+                DAY_1, DAY_5, CATEGORY_ID, TransactionType.EXPENSE, null, null))).isSameAs(transactions);
+    }
+
+    @ParameterizedTest
+    @MethodSource("sortsAndExpectedOrders")
+    void listConvertsTheSort(TransactionSort sort, Sort expected) {
+        List<Transaction> transactions = List.of(newExpense());
+        when(transactionRepository.findFilteredByUserId(USER_ID, null, null, null, null,
+                expected, Limit.unlimited())).thenReturn(transactions);
+
+        assertThat(transactionService.list(USER_ID, new TransactionFilter(
+                null, null, null, null, sort, null))).isSameAs(transactions);
+    }
+
+    private static Stream<Arguments> sortsAndExpectedOrders() {
+        return Stream.of(
+                Arguments.of(null, Sort.by(Sort.Order.desc("date"), Sort.Order.desc("id"))),
+                Arguments.of(TransactionSort.DATE, Sort.by(Sort.Order.desc("date"), Sort.Order.desc("id"))),
+                Arguments.of(TransactionSort.AMOUNT, Sort.by(
+                        Sort.Order.desc("amount"), Sort.Order.desc("date"), Sort.Order.desc("id"))));
+    }
+
+    @ParameterizedTest
+    @MethodSource("limitsAndExpectedLimits")
+    void listConvertsTheLimit(Integer limit, Limit expected) {
+        List<Transaction> transactions = List.of(newExpense());
+        when(transactionRepository.findFilteredByUserId(USER_ID, null, null, null, null,
+                Sort.by(Sort.Order.desc("date"), Sort.Order.desc("id")), expected)).thenReturn(transactions);
+
+        assertThat(transactionService.list(USER_ID, new TransactionFilter(
+                null, null, null, null, null, limit))).isSameAs(transactions);
+    }
+
+    private static Stream<Arguments> limitsAndExpectedLimits() {
+        return Stream.of(
+                Arguments.of(null, Limit.unlimited()),
+                Arguments.of(5, Limit.of(5)));
+    }
+
+    @Test
+    void listDoesNotQueryUsersOrCategories() {
+        transactionService.list(USER_ID, new TransactionFilter(
+                DAY_1, DAY_5, CATEGORY_ID, TransactionType.EXPENSE, TransactionSort.AMOUNT, 5));
+
+        verifyNoInteractions(userRepository, categoryRepository);
     }
 
     @Test
