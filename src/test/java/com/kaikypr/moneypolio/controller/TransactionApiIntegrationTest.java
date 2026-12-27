@@ -574,6 +574,20 @@ class TransactionApiIntegrationTest {
                 .andExpect(jsonPath("$.errors[*].message", contains("invalid value")));
     }
 
+    // Depends on the validator configured by Spring Boot: a standaloneSetup reports both errors
+    @Test
+    void conversionErrorInTheFilterHidesValidationErrors() throws Exception {
+        Long userId = insertUser("User A");
+
+        list(userId, "type=OTHER&limit=0")
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errors", hasSize(1)))
+                .andExpect(jsonPath("$.errors[0].field").value("type"))
+                .andExpect(jsonPath("$.errors[0].message").value("invalid value"))
+                .andExpect(content().string(not(containsString("limit"))));
+    }
+
     // ---------- helpers ----------
 
     // The query is written in full, like in a real URL
