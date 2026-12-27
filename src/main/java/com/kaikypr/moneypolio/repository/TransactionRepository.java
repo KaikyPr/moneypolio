@@ -53,4 +53,21 @@ public interface TransactionRepository extends Repository<Transaction, Long> {
             WHERE t.user.id = :userId
             """)
     BigDecimal calculateBalanceByUserId(@Param("userId") Long userId);
+
+    // Both dates are required and inclusive, so no CAST is needed here.
+    // The inner join leaves out categories without transactions in the period.
+    // ORDER BY repeats the sum; the category id is the tie-breaker that keeps the order deterministic.
+    @Query("""
+            SELECT new com.kaikypr.moneypolio.repository.CategoryTotal(
+                c.id, c.name, c.type, COALESCE(SUM(t.amount), 0))
+            FROM Transaction t
+            JOIN t.category c
+            WHERE t.user.id = :userId
+              AND t.date BETWEEN :startDate AND :endDate
+            GROUP BY c.id, c.name, c.type
+            ORDER BY c.type ASC, COALESCE(SUM(t.amount), 0) DESC, c.id ASC
+            """)
+    List<CategoryTotal> sumByCategoryByUserId(@Param("userId") Long userId,
+                                              @Param("startDate") LocalDate startDate,
+                                              @Param("endDate") LocalDate endDate);
 }
