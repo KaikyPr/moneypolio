@@ -43,7 +43,16 @@ O esqueleto do projeto Spring Boot foi criado (Fase 3, primeira tarefa):
 - **Controllers:** `CategoryController`, `TransactionController` e `BalanceController`, no pacote `controller`, mais a classe `ApiHeaders` com o nome do cabeçalho `X-User-Id`. Têm testes de slice (`CategoryControllerTest`, `TransactionControllerTest`, `BalanceControllerTest`), testes de contexto inteiro (`CategoryApiIntegrationTest`, `TransactionApiIntegrationTest`) e um teste de contrato, o `ControllerUserIdHeaderContractTest`.
 - **Documentação da API:** [docs/api.md](docs/api.md).
 
-A próxima fase é a **Fase 4** (regras de negócio). Não crie arquivos novos sem uma tarefa explícita pedindo isso.
+**Fase 4 (regras de negócio) em andamento.** A T1 (filtros na listagem de transações, issue #19) está concluída e trouxe:
+
+- **Repository:** `findFilteredByUserId` no `TransactionRepository`, a consulta única da listagem, com filtros opcionais. Substituiu o método de listagem sem filtros da Fase 3.
+- **Service:** o record `TransactionFilter` e o enum `TransactionSort`, no pacote `service`.
+- **DTO:** `TransactionFilterRequest`, no pacote `dto`.
+- **API:** os parâmetros de consulta do `GET /api/transactions` (`startDate`, `endDate`, `categoryId`, `type`, `sort` e `limit`), descritos em [docs/api.md](docs/api.md).
+
+A T1 não criou migration: a próxima continua sendo a V2.
+
+As próximas tarefas da Fase 4 são a T2 (resumos) e a T3 (orçamentos). Não crie arquivos novos sem uma tarefa explícita pedindo isso.
 
 ## 3. Comandos
 
@@ -72,7 +81,7 @@ Sempre use o Maven Wrapper, nunca um `mvn` instalado no sistema.
 - Maven, sempre via Maven Wrapper (`./mvnw`)
 - PostgreSQL 18
 - Flyway para migrations
-- JUnit 5 e Mockito para testes
+- JUnit 6 (Jupiter) e Mockito para testes
 
 Não adicione dependências que não tenham sido aprovadas pelo desenvolvedor.
 
@@ -118,6 +127,11 @@ Regras:
 - `flush()` é permitido sem `UserId`, porque não lê dados: só envia ao banco as alterações pendentes. Hoje ele existe no `CategoryRepository` e serve às reservas da renomeação e da exclusão de categoria (ver "Convenções dos services").
 - Listagens têm ordenação explícita e determinística.
 - Somas e agregações usam `COALESCE`, para nunca devolver `null`.
+- Filtros opcionais, como no `findFilteredByUserId`:
+  - Uma única `@Query` JPQL, com uma condição `(:param IS NULL OR ...)` por filtro. O `user.id = :userId` é fixo, nunca opcional.
+  - Parâmetros de data opcionais usam `CAST(:param AS LocalDate) IS NULL`. O PostgreSQL não consegue deduzir o tipo de um parâmetro que só aparece em `IS NULL`: sem o `CAST`, a consulta falha com `could not determine data type of parameter`.
+  - `Sort` e `Limit` (de `org.springframework.data.domain`) entram como parâmetros do método, e a `@Query` não tem `ORDER BY` próprio.
+  - Nunca `Specification` nem `JpaSpecificationExecutor`: eles trazem `findAll` e `count`, sem filtro de usuário, e quebram o `UserScopedRepositoryContractTest`.
 - O `UserScopedRepositoryContractTest` garante as duas primeiras regras e aceita o `flush()` como exceção.
 
 ### Convenções dos services
@@ -129,6 +143,9 @@ Regras:
 - "Não existe" e "é de outro usuário" dão a mesma `ResourceNotFoundException`, com a mesma mensagem, para não revelar que o id de outro usuário existe.
 - Exclusão de categoria: checagem prévia (`existsByUserIdAndCategoryId`), depois `delete` e `flush()`. O `flush()` força o `DELETE` dentro do `try`; se uma transação nova entrou na categoria entre a checagem e o `DELETE`, o `ON DELETE RESTRICT` do banco recusa, e a `DataIntegrityViolationException` é convertida em `CategoryInUseException`. Essa é a reserva.
 - Criação e renomeação de categoria: checagem prévia (`existsByUserIdAndNameAndType`) e reserva de duplicidade. Se outra requisição gravou o mesmo nome entre a checagem e a gravação, o `UNIQUE (user_id, name, type)` recusa, e a `DataIntegrityViolationException` é convertida em `DuplicateCategoryException`. Na criação, o `try` envolve o `save` (com ids `IDENTITY`, o `INSERT` roda no `save`); na renomeação, envolve o `flush()`, que força o `UPDATE` do dirty checking dentro do método.
+- Filtros chegam num record sem dono, como o `TransactionFilter`, no mesmo espírito do `TransactionCommand`: o `userId` continua sendo um parâmetro separado.
+- `Sort` e `Limit` são montados no service. A ordenação sai de um enum (`TransactionSort`), com `switch`: o nome da propriedade nunca vem do cliente. Os padrões também ficam no service: `sort` null vira `DATE` e `limit` null vira ilimitado.
+- O service confia no filtro já validado no DTO. `Limit.of` com 0 ou negativo lança exceção, o que viraria um 500; por isso a validação do `limit` no DTO é obrigatória.
 - Os services devolvem entities, e o controller converte para DTO.
 - Exceções são unchecked (estendem `RuntimeException`) e ficam no pacote `exception`.
 
@@ -138,9 +155,9 @@ O `GlobalExceptionHandler` converte cada erro num `ProblemDetail` com este códi
 
 | Causa                                                                  | HTTP                |
 |------------------------------------------------------------------------|---------------------|
-| Validação do corpo (`@Valid`), com a lista `errors`                     | 400                 |
+| Validação do corpo (`@Valid @RequestBody`) ou dos parâmetros de consulta (`@Valid @ModelAttribute`, incluindo valores que não convertem), com a lista `errors` | 400                 |
 | Cabeçalho `X-User-Id` ausente ou não numérico; `id` da URL não numérico | 400                 |
-| JSON malformado ou valor de enum desconhecido                          | 400                 |
+| No corpo: JSON malformado ou valor de enum desconhecido                | 400                 |
 | `ResourceNotFoundException`                                            | 404                 |
 | `UserNotFoundException`                                                | 404 (401 na Fase 5) |
 | Verbo HTTP não suportado na URL                                        | 405                 |
@@ -161,6 +178,10 @@ Os 400 de cabeçalho e JSON, o 405 e o 415 vêm do `ResponseEntityExceptionHandl
 
 - DTOs são `record`s, no pacote `dto`. Bean Validation fica nos DTOs de entrada.
 - O corpo da requisição é recebido com `@Valid @RequestBody`.
+- Parâmetros de consulta são agrupados num record DTO, como o `TransactionFilterRequest`, recebido com `@Valid @ModelAttribute` (anotação explícita). O record tem um método `toFilter()` que só repassa os valores, sem aplicar padrões.
+- Datas em parâmetros de consulta levam `@DateTimeFormat(iso = DateTimeFormat.ISO.DATE)`.
+- Regras que envolvem mais de um campo usam `@AssertTrue` num método `boolean isXxx()`, com retorno primitivo. Na lista `errors`, o campo aparece como `xxx` (`isPeriodValid()` vira `periodValid`).
+- Erros de conversão nos parâmetros de consulta respondem `invalid value`, porque a mensagem padrão expõe nomes de classes Java. Um erro de conversão impede a validação do record: os erros de validação só aparecem depois que ele é corrigido.
 - Conversão: o DTO de resposta tem um método estático `from()` (entity → DTO); o DTO de entrada com muitos campos tem `toCommand()` (DTO → command do service, como o `TransactionCommand`).
 - O `from()` só lê campos simples da entity e ids de relacionamentos. Ele roda fora da sessão JPA (`spring.jpa.open-in-view=false`), e o relacionamento `LAZY` é um proxy: só o `getId()` é seguro, porque o proxy já guarda o id.
 - Códigos de sucesso: `201 Created` com cabeçalho `Location` no `POST`; `200 OK` nas leituras, no `PUT` e no `PATCH`; `204 No Content`, sem corpo, no `DELETE`.
@@ -174,6 +195,8 @@ Os 400 de cabeçalho e JSON, o 405 e o 415 vêm do `ResponseEntityExceptionHandl
 - **Fase 4:** regras de negócio
 - **Fase 5:** segurança com Spring Security e JWT
 - **Fase 6:** testes e documentação
+- **Fase 7:** frontend
+- **Fase 8:** registro de transações por voz
 
 Não antecipe fases: implemente apenas o que pertence à fase da tarefa atual.
 
