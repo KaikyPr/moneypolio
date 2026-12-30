@@ -3,6 +3,7 @@ package com.kaikypr.moneypolio.controller;
 import com.kaikypr.moneypolio.entity.TransactionType;
 import com.kaikypr.moneypolio.repository.CategoryTotal;
 import com.kaikypr.moneypolio.repository.MonthlyTotal;
+import com.kaikypr.moneypolio.service.DailySummary;
 import com.kaikypr.moneypolio.service.DatePeriod;
 import com.kaikypr.moneypolio.service.MonthPeriod;
 import com.kaikypr.moneypolio.service.SummaryService;
@@ -48,6 +49,11 @@ class SummaryControllerTest {
     private static final String BY_MONTH_URL = "/api/summaries/by-month";
     private static final String NOV_TO_DEC_QUERY = "startMonth=2026-11&endMonth=2026-12";
     private static final MonthPeriod NOV_TO_DEC = new MonthPeriod(YearMonth.of(2026, 11), YearMonth.of(2026, 12));
+
+    private static final String BY_DAY_URL = "/api/summaries/by-day";
+    private static final String THREE_DAYS_QUERY = "startDate=2026-12-01&endDate=2026-12-03";
+    private static final DatePeriod THREE_DAYS =
+            new DatePeriod(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 3));
 
     @Autowired
     private MockMvc mockMvc;
@@ -275,6 +281,113 @@ class SummaryControllerTest {
         verifyNoInteractions(summaryService);
     }
 
+    // ---------- GET by-day ----------
+
+    @Test
+    void byDayReturns200WithTheDaysInTheServiceOrderAndTwoDecimals() throws Exception {
+        // Scales 0, 1 and 2: every value must be answered with 2 decimals
+        when(summaryService.totalsByDay(1L, THREE_DAYS)).thenReturn(List.of(
+                new DailySummary(LocalDate.of(2026, 12, 1), BigDecimal.ZERO, new BigDecimal("25.5"),
+                        new BigDecimal("-25.5")),
+                new DailySummary(LocalDate.of(2026, 12, 2), new BigDecimal("0.0"), BigDecimal.ZERO,
+                        new BigDecimal("-25.50")),
+                new DailySummary(LocalDate.of(2026, 12, 3), new BigDecimal("1025.50"), new BigDecimal("0.00"),
+                        new BigDecimal("1000"))));
+
+        getByDay(THREE_DAYS_QUERY)
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(content().string("["
+                        + "{\"date\":\"2026-12-01\",\"income\":0.00,\"expense\":25.50,\"balance\":-25.50},"
+                        + "{\"date\":\"2026-12-02\",\"income\":0.00,\"expense\":0.00,\"balance\":-25.50},"
+                        + "{\"date\":\"2026-12-03\",\"income\":1025.50,\"expense\":0.00,\"balance\":1000.00}"
+                        + "]"));
+
+        verify(summaryService).totalsByDay(1L, THREE_DAYS);
+    }
+
+    @Test
+    void byDayAcceptsAPeriodOf366Days() throws Exception {
+        getByDay("startDate=2026-01-01&endDate=2027-01-01").andExpect(status().isOk());
+
+        verify(summaryService).totalsByDay(1L,
+                new DatePeriod(LocalDate.of(2026, 1, 1), LocalDate.of(2027, 1, 1)));
+    }
+
+    @Test
+    void byDayReturns400ForAPeriodOf367Days() throws Exception {
+        expectSingleFieldError(getByDay("startDate=2026-01-01&endDate=2027-01-02"),
+                "periodWithinLimit", "period must not exceed 366 days");
+    }
+
+    @Test
+    void byDayAcceptsAPeriodOfASingleDay() throws Exception {
+        getByDay("startDate=2026-12-01&endDate=2026-12-01").andExpect(status().isOk());
+
+        verify(summaryService).totalsByDay(1L,
+                new DatePeriod(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 1)));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            // Inverted by one day, and by more than 366 days: only one error either way
+            "startDate=2026-12-02&endDate=2026-12-01",
+            "startDate=2028-12-31&endDate=2026-12-01"
+    })
+    void byDayReportsOnlyPeriodValidWhenThePeriodIsInverted(String query) throws Exception {
+        expectSingleFieldError(getByDay(query), "periodValid", "startDate must not be after endDate");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "endDate=2026-12-31, startDate",
+            "startDate=2026-12-01, endDate",
+            // An empty value counts as absent
+            "startDate=&endDate=2026-12-31, startDate",
+            "startDate=2026-12-01&endDate=, endDate"
+    })
+    void byDayReturns400WhenADateIsMissingOrEmpty(String query, String field) throws Exception {
+        expectSingleFieldError(getByDay(query), field, "must not be null");
+    }
+
+    @Test
+    void byDayReturns400ReportingBothDatesWhenBothAreMissing() throws Exception {
+        expectValidationProblem(getByDay(""))
+                .andExpect(jsonPath("$.errors[*].field", contains("endDate", "startDate")))
+                .andExpect(jsonPath("$.errors[*].message", contains("must not be null", "must not be null")));
+
+        verifyNoInteractions(summaryService);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            // Short English format (Accept-Language: en): only yyyy-MM-dd is accepted
+            "startDate=12/01/26&endDate=2026-12-31, startDate",
+            "startDate=2026-12-01&endDate=12/01/26, endDate",
+            "startDate=01/12/2026&endDate=2026-12-31, startDate",
+            // A month without the day, as in by-month
+            "startDate=2026-12&endDate=2026-12-31, startDate",
+            "startDate=2026-02-30&endDate=2026-12-31, startDate",
+            "startDate=2026-12-01&endDate=abc, endDate"
+    })
+    void byDayReturns400WhenADateCannotBeConverted(String query, String field) throws Exception {
+        expectSingleFieldError(getByDay(query), field, "invalid value");
+    }
+
+    @Test
+    void byDayReturns400WithoutTheUserIdHeader() throws Exception {
+        expectProblem(mockMvc.perform(get(BY_DAY_URL + "?" + THREE_DAYS_QUERY)));
+
+        verifyNoInteractions(summaryService);
+    }
+
+    @Test
+    void byDayReturns400WhenTheUserIdHeaderIsNotNumeric() throws Exception {
+        expectProblem(mockMvc.perform(get(BY_DAY_URL + "?" + THREE_DAYS_QUERY).header(ApiHeaders.USER_ID, "abc")));
+
+        verifyNoInteractions(summaryService);
+    }
+
     // ---------- helpers ----------
 
     private ResultActions getByCategory(String query) throws Exception {
@@ -283,6 +396,10 @@ class SummaryControllerTest {
 
     private ResultActions getByMonth(String query) throws Exception {
         return getAsUser1(BY_MONTH_URL, query);
+    }
+
+    private ResultActions getByDay(String query) throws Exception {
+        return getAsUser1(BY_DAY_URL, query);
     }
 
     /** Accept-Language is fixed because the Bean Validation messages follow the client's language. */

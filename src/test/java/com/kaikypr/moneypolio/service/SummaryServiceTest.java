@@ -2,6 +2,7 @@ package com.kaikypr.moneypolio.service;
 
 import com.kaikypr.moneypolio.entity.TransactionType;
 import com.kaikypr.moneypolio.repository.CategoryTotal;
+import com.kaikypr.moneypolio.repository.DailyTotal;
 import com.kaikypr.moneypolio.repository.MonthlyTotal;
 import com.kaikypr.moneypolio.repository.TransactionRepository;
 import org.assertj.core.api.ListAssert;
@@ -117,11 +118,140 @@ class SummaryServiceTest {
         assertThat(month("2026-12", "50.00", "50.00").net()).isEqualByComparingTo("0");
     }
 
+    // ---------- totalsByDay ----------
+
+    @Test
+    void totalsByDayPassesTheUserAndTheDatesAndMakesOnlyOneCallToEachQuery() {
+        when(transactionRepository.calculateBalanceBeforeDateByUserId(USER_ID, DEC_1)).thenReturn(BigDecimal.ZERO);
+
+        summaryService.totalsByDay(USER_ID, new DatePeriod(DEC_1, DEC_31));
+
+        // verify means exactly once: 31 days must not become 31 queries
+        verify(transactionRepository).calculateBalanceBeforeDateByUserId(USER_ID, DEC_1);
+        verify(transactionRepository).sumByDayByUserId(USER_ID, DEC_1, DEC_31);
+        verifyNoMoreInteractions(transactionRepository);
+    }
+
+    @Test
+    void totalsByDayStartsFromTheHistoryPlusTheTransactionsOfTheFirstDay() {
+        assertThatByValue(totalsByDay("2026-12-01", "2026-12-02", "500.00",
+                row("2026-12-01", "100.00", "25.50"))).containsExactly(
+                day("2026-12-01", "100.00", "25.50", "574.50"),
+                day("2026-12-02", "0", "0", "574.50"));
+    }
+
+    @Test
+    void totalsByDayFillsEmptyDaysAtTheStartMiddleAndEndRepeatingTheBalance() {
+        assertThatByValue(totalsByDay("2026-12-01", "2026-12-05", "500.00",
+                row("2026-12-02", "0", "25.50"),
+                row("2026-12-04", "1000.00", "0"))).containsExactly(
+                day("2026-12-01", "0", "0", "500.00"),
+                day("2026-12-02", "0", "25.50", "474.50"),
+                day("2026-12-03", "0", "0", "474.50"),
+                day("2026-12-04", "1000.00", "0", "1474.50"),
+                day("2026-12-05", "0", "0", "1474.50"));
+    }
+
+    @Test
+    void totalsByDayAccumulatesTwoDaysWithTheSameValues() {
+        assertThatByValue(totalsByDay("2026-12-01", "2026-12-02", "0",
+                row("2026-12-01", "100.00", "30.00"),
+                row("2026-12-02", "100.00", "30.00"))).containsExactly(
+                day("2026-12-01", "100.00", "30.00", "70.00"),
+                day("2026-12-02", "100.00", "30.00", "140.00"));
+    }
+
+    @Test
+    void totalsByDayBalanceCrossesFromPositiveToNegativeAndBack() {
+        assertThatByValue(totalsByDay("2026-12-01", "2026-12-03", "0",
+                row("2026-12-01", "50.00", "0"),
+                row("2026-12-02", "0", "80.00"),
+                row("2026-12-03", "100.00", "0"))).containsExactly(
+                day("2026-12-01", "50.00", "0", "50.00"),
+                day("2026-12-02", "0", "80.00", "-30.00"),
+                day("2026-12-03", "100.00", "0", "70.00"));
+    }
+
+    @Test
+    void totalsByDayAcceptsANegativeInitialBalance() {
+        assertThatByValue(totalsByDay("2026-12-01", "2026-12-02", "-200.00",
+                row("2026-12-02", "50.00", "10.00"))).containsExactly(
+                day("2026-12-01", "0", "0", "-200.00"),
+                day("2026-12-02", "50.00", "10.00", "-160.00"));
+    }
+
+    @Test
+    void totalsByDayCrossesTheYearChangeInOrder() {
+        assertThatByValue(totalsByDay("2026-12-31", "2027-01-02", "10.00",
+                row("2026-12-31", "0", "1.00"),
+                row("2027-01-01", "0", "2.00"))).containsExactly(
+                day("2026-12-31", "0", "1.00", "9.00"),
+                day("2027-01-01", "0", "2.00", "7.00"),
+                day("2027-01-02", "0", "0", "7.00"));
+    }
+
+    @Test
+    void totalsByDayIncludesDay29OfALeapFebruary() {
+        assertThatByValue(totalsByDay("2028-02-28", "2028-03-01", "10.00",
+                row("2028-02-29", "5.00", "0"))).containsExactly(
+                day("2028-02-28", "0", "0", "10.00"),
+                day("2028-02-29", "5.00", "0", "15.00"),
+                day("2028-03-01", "0", "0", "15.00"));
+    }
+
+    @Test
+    void totalsByDayReturnsOneItemForASingleDay() {
+        assertThatByValue(totalsByDay("2026-12-01", "2026-12-01", "500.00",
+                row("2026-12-01", "0", "25.50"))).containsExactly(
+                day("2026-12-01", "0", "25.50", "474.50"));
+    }
+
+    @Test
+    void totalsByDayReturns366ItemsInOrderForAPeriodOf366Days() {
+        List<DailySummary> result = totalsByDay("2026-01-01", "2027-01-01", "0");
+
+        assertThat(result).hasSize(366);
+        assertThat(result).extracting(DailySummary::date)
+                .containsExactlyElementsOf(LocalDate.of(2026, 1, 1).datesUntil(LocalDate.of(2027, 1, 2)).toList());
+    }
+
+    @Test
+    void totalsByDayRepeatsTheInitialBalanceWhenThereAreNoTransactionsInThePeriod() {
+        assertThatByValue(totalsByDay("2026-12-01", "2026-12-03", "500.00")).containsExactly(
+                day("2026-12-01", "0", "0", "500.00"),
+                day("2026-12-02", "0", "0", "500.00"),
+                day("2026-12-03", "0", "0", "500.00"));
+    }
+
     // ---------- helpers ----------
 
-    /** Compares every field, with BigDecimal by value: 0 and 0.00 are the same here. */
     private static ListAssert<MonthlyTotal> assertThatMonths(List<MonthlyTotal> months) {
-        return assertThat(months)
+        return assertThatByValue(months);
+    }
+
+    /** Calls the service with a mocked initial balance and the mocked rows of the daily query. */
+    private List<DailySummary> totalsByDay(String startDate, String endDate, String initialBalance,
+                                           DailyTotal... rows) {
+        DatePeriod period = new DatePeriod(LocalDate.parse(startDate), LocalDate.parse(endDate));
+        when(transactionRepository.calculateBalanceBeforeDateByUserId(USER_ID, period.startDate()))
+                .thenReturn(new BigDecimal(initialBalance));
+        when(transactionRepository.sumByDayByUserId(USER_ID, period.startDate(), period.endDate()))
+                .thenReturn(List.of(rows));
+        return summaryService.totalsByDay(USER_ID, period);
+    }
+
+    private static DailyTotal row(String date, String income, String expense) {
+        return new DailyTotal(LocalDate.parse(date), new BigDecimal(income), new BigDecimal(expense));
+    }
+
+    private static DailySummary day(String date, String income, String expense, String balance) {
+        return new DailySummary(LocalDate.parse(date), new BigDecimal(income), new BigDecimal(expense),
+                new BigDecimal(balance));
+    }
+
+    /** Compares every field, with BigDecimal by value: 0 and 0.00 are the same here. */
+    private static <T> ListAssert<T> assertThatByValue(List<T> totals) {
+        return assertThat(totals)
                 .usingRecursiveFieldByFieldElementComparator(RecursiveComparisonConfiguration.builder()
                         .withComparatorForType(BigDecimal::compareTo, BigDecimal.class)
                         .build());

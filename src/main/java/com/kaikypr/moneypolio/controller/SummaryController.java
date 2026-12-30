@@ -1,6 +1,7 @@
 package com.kaikypr.moneypolio.controller;
 
 import com.kaikypr.moneypolio.dto.CategoryTotalResponse;
+import com.kaikypr.moneypolio.dto.DailySummaryResponse;
 import com.kaikypr.moneypolio.dto.DatePeriodRequest;
 import com.kaikypr.moneypolio.dto.MonthPeriodRequest;
 import com.kaikypr.moneypolio.dto.MonthlyTotalResponse;
@@ -37,6 +38,14 @@ public class SummaryController {
                                               @Valid @ModelAttribute MonthPeriodRequest request) {
         return summaryService.totalsByMonth(userId, request.toPeriod()).stream()
                 .map(MonthlyTotalResponse::from)
+                .toList();
+    }
+
+    @GetMapping("/by-day")
+    public List<DailySummaryResponse> byDay(@RequestHeader(ApiHeaders.USER_ID) Long userId,
+                                            @Valid @ModelAttribute DatePeriodRequest request) {
+        return summaryService.totalsByDay(userId, request.toPeriod()).stream()
+                .map(DailySummaryResponse::from)
                 .toList();
     }
 }

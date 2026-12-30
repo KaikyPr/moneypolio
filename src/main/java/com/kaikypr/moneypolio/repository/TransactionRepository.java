@@ -99,4 +99,44 @@ public interface TransactionRepository extends Repository<Transaction, Long> {
     List<MonthlyTotal> sumByMonthByUserId(@Param("userId") Long userId,
                                           @Param("startDate") LocalDate startDate,
                                           @Param("endDate") LocalDate endDate);
+
+    // Both dates are required and inclusive.
+    // Same sums as sumByMonthByUserId, grouped by the whole date.
+    // Days without transactions have no row here: SummaryService fills them in.
+    @Query("""
+            SELECT new com.kaikypr.moneypolio.repository.DailyTotal(
+                t.date,
+                COALESCE(SUM(
+                    CASE WHEN t.type = com.kaikypr.moneypolio.entity.TransactionType.INCOME
+                         THEN t.amount
+                         ELSE 0
+                    END), 0),
+                COALESCE(SUM(
+                    CASE WHEN t.type = com.kaikypr.moneypolio.entity.TransactionType.EXPENSE
+                         THEN t.amount
+                         ELSE 0
+                    END), 0))
+            FROM Transaction t
+            WHERE t.user.id = :userId
+              AND t.date BETWEEN :startDate AND :endDate
+            GROUP BY t.date
+            ORDER BY t.date ASC
+            """)
+    List<DailyTotal> sumByDayByUserId(@Param("userId") Long userId,
+                                      @Param("startDate") LocalDate startDate,
+                                      @Param("endDate") LocalDate endDate);
+
+    // Strictly before the date: the date itself is already in sumByDayByUserId and must not count twice.
+    // The COALESCE is required: without any previous transaction, SUM returns null.
+    @Query("""
+            SELECT COALESCE(SUM(
+                CASE WHEN t.type = com.kaikypr.moneypolio.entity.TransactionType.INCOME
+                     THEN t.amount
+                     ELSE -t.amount
+                END), 0)
+            FROM Transaction t
+            WHERE t.user.id = :userId
+              AND t.date < :date
+            """)
+    BigDecimal calculateBalanceBeforeDateByUserId(@Param("userId") Long userId, @Param("date") LocalDate date);
 }

@@ -56,8 +56,8 @@ class ControllerUserIdHeaderContractTest {
                 .toList();
 
         assertThat(handlers).as("handler methods found in the controller package").isNotEmpty();
-        // 5 category + 5 transaction + 1 balance + 2 summary endpoints today; the number only grows
-        assertThat(handlers).hasSizeGreaterThanOrEqualTo(13);
+        // 5 category + 5 transaction + 1 balance + 3 summary endpoints today; the number only grows
+        assertThat(handlers).hasSizeGreaterThanOrEqualTo(14);
 
         assertThat(handlers).allSatisfy(method -> {
             Parameter[] parameters = method.getParameters();

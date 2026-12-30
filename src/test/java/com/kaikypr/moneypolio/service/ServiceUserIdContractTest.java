@@ -51,6 +51,6 @@ class ServiceUserIdContractTest {
         return Stream.of(
                 Arguments.of(CategoryService.class, List.of("get", "list", "delete")),
                 Arguments.of(TransactionService.class, List.of("get", "list", "delete")),
-                Arguments.of(SummaryService.class, List.of("totalsByCategory", "totalsByMonth")));
+                Arguments.of(SummaryService.class, List.of("totalsByCategory", "totalsByMonth", "totalsByDay")));
     }
 }
