@@ -50,9 +50,20 @@ O esqueleto do projeto Spring Boot foi criado (Fase 3, primeira tarefa):
 - **DTO:** `TransactionFilterRequest`, no pacote `dto`.
 - **API:** os parâmetros de consulta do `GET /api/transactions` (`startDate`, `endDate`, `categoryId`, `type`, `sort` e `limit`), descritos em [docs/api.md](docs/api.md).
 
-A T1 não criou migration: a próxima continua sendo a V2.
+A T1 não criou migration.
 
-As próximas tarefas da Fase 4 são a T2 (resumos) e a T3 (orçamentos). Não crie arquivos novos sem uma tarefa explícita pedindo isso.
+A T2 (resumos, issue #19) está concluída e trouxe:
+
+- **Repository:** as consultas `sumByCategoryByUserId`, `sumByMonthByUserId`, `sumByDayByUserId` e `calculateBalanceBeforeDateByUserId` no `TransactionRepository`, e os records de resultado `CategoryTotal`, `MonthlyTotal` e `DailyTotal`, no pacote `repository`.
+- **Service:** `SummaryService` e os records `DatePeriod`, `MonthPeriod` e `DailySummary`, no pacote `service`.
+- **DTOs:** `DatePeriodRequest`, `MonthPeriodRequest`, `CategoryTotalResponse`, `MonthlyTotalResponse` e `DailySummaryResponse`, no pacote `dto`.
+- **Controller:** `SummaryController`, no pacote `controller`.
+- **API:** `GET /api/summaries/by-category`, `GET /api/summaries/by-month` e `GET /api/summaries/by-day`, descritos em [docs/api.md](docs/api.md).
+- **Testes:** `TransactionSummaryRepositoryTest`, `SummaryServiceTest`, `SummaryServiceIntegrationTest`, `SummaryControllerTest` e `SummaryApiIntegrationTest`.
+
+A T2 não criou migration: a próxima continua sendo a V2, reservada para a T3.
+
+A próxima tarefa da Fase 4 é a T3 (orçamentos). Não crie arquivos novos sem uma tarefa explícita pedindo isso.
 
 ## 3. Comandos
 
@@ -127,9 +138,11 @@ Regras:
 - `flush()` é permitido sem `UserId`, porque não lê dados: só envia ao banco as alterações pendentes. Hoje ele existe no `CategoryRepository` e serve às reservas da renomeação e da exclusão de categoria (ver "Convenções dos services").
 - Listagens têm ordenação explícita e determinística.
 - Somas e agregações usam `COALESCE`, para nunca devolver `null`.
+- Agregações devolvem records de resultado no pacote `repository`, como o `CategoryTotal`, preenchidos com `SELECT new`. Os valores entram por posição: a ordem do `SELECT` segue a do construtor.
+- Períodos são filtrados por intervalo de datas, nunca por `YEAR()` ou `MONTH()` no `WHERE`, para permitir o uso do índice `(user_id, date)`.
 - Filtros opcionais, como no `findFilteredByUserId`:
   - Uma única `@Query` JPQL, com uma condição `(:param IS NULL OR ...)` por filtro. O `user.id = :userId` é fixo, nunca opcional.
-  - Parâmetros de data opcionais usam `CAST(:param AS LocalDate) IS NULL`. O PostgreSQL não consegue deduzir o tipo de um parâmetro que só aparece em `IS NULL`: sem o `CAST`, a consulta falha com `could not determine data type of parameter`.
+  - Parâmetros de data opcionais usam `CAST(:param AS LocalDate) IS NULL`. O PostgreSQL não consegue deduzir o tipo de um parâmetro que só aparece em `IS NULL`: sem o `CAST`, a consulta falha com `could not determine data type of parameter`. Em datas obrigatórias, como as dos resumos, o `CAST` não é necessário.
   - `Sort` e `Limit` (de `org.springframework.data.domain`) entram como parâmetros do método, e a `@Query` não tem `ORDER BY` próprio.
   - Nunca `Specification` nem `JpaSpecificationExecutor`: eles trazem `findAll` e `count`, sem filtro de usuário, e quebram o `UserScopedRepositoryContractTest`.
 - O `UserScopedRepositoryContractTest` garante as duas primeiras regras e aceita o `flush()` como exceção.
@@ -146,7 +159,10 @@ Regras:
 - Filtros chegam num record sem dono, como o `TransactionFilter`, no mesmo espírito do `TransactionCommand`: o `userId` continua sendo um parâmetro separado.
 - `Sort` e `Limit` são montados no service. A ordenação sai de um enum (`TransactionSort`), com `switch`: o nome da propriedade nunca vem do cliente. Os padrões também ficam no service: `sort` null vira `DATE` e `limit` null vira ilimitado.
 - O service confia no filtro já validado no DTO. `Limit.of` com 0 ou negativo lança exceção, o que viraria um 500; por isso a validação do `limit` no DTO é obrigatória.
-- Os services devolvem entities, e o controller converte para DTO.
+- Os services devolvem entities, e o controller converte para DTO. Exceção: os resumos devolvem records (`CategoryTotal`, `MonthlyTotal` e `DailySummary`), porque uma soma não é uma entity.
+- Nos resumos, o banco só agrega. O `SummaryService` preenche os dias e meses vazios com zeros e acumula o saldo.
+- As duas consultas do `totalsByDay` (saldo anterior e somas por dia) rodam sem `REPEATABLE READ`: uma gravação entre elas pode causar uma diferença momentânea no saldo. É uma limitação aceita no MVP.
+- Todo service novo precisa ser incluído no `ServiceUserIdContractTest`, com seus métodos esperados. A lista é manual: um service esquecido fica sem a verificação do `userId`. O teste também ainda não exige `@Transactional`; as duas lacunas estão registradas na issue #24. Até lá, a revisão confere a anotação.
 - Exceções são unchecked (estendem `RuntimeException`) e ficam no pacote `exception`.
 
 ### Códigos HTTP em uso
@@ -178,9 +194,10 @@ Os 400 de cabeçalho e JSON, o 405 e o 415 vêm do `ResponseEntityExceptionHandl
 
 - DTOs são `record`s, no pacote `dto`. Bean Validation fica nos DTOs de entrada.
 - O corpo da requisição é recebido com `@Valid @RequestBody`.
-- Parâmetros de consulta são agrupados num record DTO, como o `TransactionFilterRequest`, recebido com `@Valid @ModelAttribute` (anotação explícita). O record tem um método `toFilter()` que só repassa os valores, sem aplicar padrões.
-- Datas em parâmetros de consulta levam `@DateTimeFormat(iso = DateTimeFormat.ISO.DATE)`.
+- Parâmetros de consulta são agrupados num record DTO, como o `TransactionFilterRequest`, recebido com `@Valid @ModelAttribute` (anotação explícita). O record tem um método `toFilter()` que só repassa os valores, sem aplicar padrões. Nos DTOs de período (`DatePeriodRequest` e `MonthPeriodRequest`), o equivalente é o `toPeriod()`.
+- Datas (`LocalDate`) em parâmetros de consulta levam `@DateTimeFormat(iso = DateTimeFormat.ISO.DATE)`. `YearMonth` dispensa a anotação, porque o padrão do Spring já é o ISO (`2026-12`).
 - Regras que envolvem mais de um campo usam `@AssertTrue` num método `boolean isXxx()`, com retorno primitivo. Na lista `errors`, o campo aparece como `xxx` (`isPeriodValid()` vira `periodValid`).
+- Nos resumos, o período é obrigatório (`@NotNull`) e tem limite: até 366 dias ou 24 meses. O limite fica em `isPeriodWithinLimit()`, que não acusa erro quando há valor ausente ou período invertido, para não duplicar mensagens: esses casos já são do `@NotNull` e do `isPeriodValid()`.
 - Erros de conversão nos parâmetros de consulta respondem `invalid value`, porque a mensagem padrão expõe nomes de classes Java. Um erro de conversão impede a validação do record: os erros de validação só aparecem depois que ele é corrigido.
 - Conversão: o DTO de resposta tem um método estático `from()` (entity → DTO); o DTO de entrada com muitos campos tem `toCommand()` (DTO → command do service, como o `TransactionCommand`).
 - O `from()` só lê campos simples da entity e ids de relacionamentos. Ele roda fora da sessão JPA (`spring.jpa.open-in-view=false`), e o relacionamento `LAZY` é um proxy: só o `getId()` é seguro, porque o proxy já guarda o id.
@@ -189,14 +206,20 @@ Os 400 de cabeçalho e JSON, o 405 e o 415 vêm do `ResponseEntityExceptionHandl
 - Testes de slice (`@WebMvcTest`) mockam o service com `@MockitoBean`, de `org.springframework.test.context.bean.override.mockito`, e não com o `@MockBean`, que é o antigo.
 - Testes de contexto inteiro (`@SpringBootTest` + `@AutoConfigureMockMvc`) não usam `@Transactional`: cada requisição roda na própria transação do service, como em produção. Por isso tudo o que o teste cria é apagado num `@AfterEach`, filhos antes dos pais (por causa do `ON DELETE RESTRICT`).
 
+### Convenções dos testes
+
+- Todo teste de soma inclui valores repetidos, para detectar um `SUM(DISTINCT ...)`, que contaria cada valor uma vez só.
+- Todo parâmetro de data ou mês é testado com formatos de outros idiomas, como `12/01/26`, com `Accept-Language: en`. Eles precisam ser recusados: só o formato ISO é aceito.
+
 ## 6. Roadmap
 
 - **Fase 3:** CRUD básico
 - **Fase 4:** regras de negócio
 - **Fase 5:** segurança com Spring Security e JWT
-- **Fase 6:** testes e documentação
+- **Fase 6:** testes, documentação, Docker e CI com GitHub Actions
 - **Fase 7:** frontend
-- **Fase 8:** registro de transações por voz
+- **Fase 8:** deploy (servidor, domínio, HTTPS e backups)
+- **Fase 9:** registro de transações por voz
 
 Não antecipe fases: implemente apenas o que pertence à fase da tarefa atual.
 
