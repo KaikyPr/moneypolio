@@ -2,7 +2,7 @@
 
 A personal finance REST API that helps users track their income and expenses in a simple way and better understand where their money goes.
 
-> **Status:** in development 🚧. Phase 3 (CRUD) complete; next is Phase 4 (business rules).
+> **Status:** in development 🚧. Phase 3 (CRUD) complete; Phase 4 (business rules) in progress: transaction filters and summaries are done, budgets are next.
 
 > [!WARNING]
 > **`X-User-Id` is temporary and insecure: any client can impersonate another user.** Until Phase 5, the API identifies the user only by the `X-User-Id` header, with no authentication. It will be removed in Phase 5, when the user id comes from a JWT token. Do not expose this API outside your machine.
@@ -28,7 +28,7 @@ The name blends "money" and "monopólio" (Portuguese for "monopoly"): the idea o
 - Spring Boot
 - PostgreSQL
 - Maven
-- JUnit 5 and Mockito
+- JUnit 6 and Mockito
 
 ## How to run
 
@@ -98,11 +98,14 @@ Every request needs the `X-User-Id` header. Errors are returned as `ProblemDetai
 | `PATCH`  | `/api/categories/{id}`   | Rename a category              | 200     |
 | `DELETE` | `/api/categories/{id}`   | Delete a category              | 204     |
 | `POST`   | `/api/transactions`      | Create a transaction           | 201     |
-| `GET`    | `/api/transactions`      | List the user's transactions   | 200     |
+| `GET`    | `/api/transactions`      | List the user's transactions, with optional filters | 200     |
 | `GET`    | `/api/transactions/{id}` | Get a transaction              | 200     |
 | `PUT`    | `/api/transactions/{id}` | Replace a transaction          | 200     |
 | `DELETE` | `/api/transactions/{id}` | Delete a transaction           | 204     |
 | `GET`    | `/api/balance`           | Get the user's balance         | 200     |
+| `GET`    | `/api/summaries/by-category` | Get totals by category for a period | 200     |
+| `GET`    | `/api/summaries/by-month` | Get income, expenses and net result by month | 200     |
+| `GET`    | `/api/summaries/by-day`  | Get income, expenses and running balance by day | 200     |
 
 Request and response bodies, validation rules and error codes are documented (in Portuguese) in [docs/api.md](docs/api.md).
 

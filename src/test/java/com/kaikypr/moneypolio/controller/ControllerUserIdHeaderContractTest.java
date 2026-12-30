@@ -45,7 +45,8 @@ class ControllerUserIdHeaderContractTest {
         List<Class<?>> controllers = findControllers();
 
         // Sanity check: the scan really sees the controllers, so the test cannot pass vacuously
-        assertThat(controllers).contains(CategoryController.class, TransactionController.class, BalanceController.class);
+        assertThat(controllers).contains(CategoryController.class, TransactionController.class,
+                BalanceController.class, SummaryController.class);
 
         List<Method> handlers = controllers.stream()
                 .flatMap(controller -> Arrays.stream(controller.getDeclaredMethods()))
@@ -55,8 +56,8 @@ class ControllerUserIdHeaderContractTest {
                 .toList();
 
         assertThat(handlers).as("handler methods found in the controller package").isNotEmpty();
-        // 5 category + 5 transaction + 1 balance endpoints today; the number only grows
-        assertThat(handlers).hasSizeGreaterThanOrEqualTo(11);
+        // 5 category + 5 transaction + 1 balance + 3 summary endpoints today; the number only grows
+        assertThat(handlers).hasSizeGreaterThanOrEqualTo(14);
 
         assertThat(handlers).allSatisfy(method -> {
             Parameter[] parameters = method.getParameters();

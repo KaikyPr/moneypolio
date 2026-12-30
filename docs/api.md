@@ -1,6 +1,6 @@
 # API REST
 
-Referência dos endpoints do Moneypólio: a Fase 3 (CRUD básico) e os filtros da listagem de transações, da Fase 4.
+Referência dos endpoints do Moneypólio: a Fase 3 (CRUD básico) e, da Fase 4, os filtros da listagem de transações e os resumos.
 
 > [!WARNING]
 > **`X-User-Id` é temporário e inseguro: qualquer cliente pode se passar por outro usuário. Ele é removido na Fase 5, quando o id passa a vir do token JWT.**
@@ -14,10 +14,10 @@ Referência dos endpoints do Moneypólio: a Fase 3 (CRUD básico) e os filtros d
 - **Usuário:** todo endpoint exige o cabeçalho `X-User-Id` com o id numérico do usuário. Cada usuário só vê e altera os próprios dados.
 - **Ids:** gerados pelo banco. Nunca são enviados no corpo; aparecem na URL e nas respostas.
 - **Tipos (`type`):** `INCOME` (receita) ou `EXPENSE` (despesa).
-- **Valores (`amount`, `balance`):** número JSON com até 10 dígitos inteiros e 2 casas decimais. As respostas sempre trazem 2 casas (`25.50`, `0.00`).
-- **Datas (`date`):** formato ISO `AAAA-MM-DD`, por exemplo `2026-12-01`.
-- **Parâmetros de consulta:** são opcionais, e um valor vazio (`?type=`) vale como ausente. Nomes desconhecidos são ignorados, sem erro (por exemplo, `categoryid`, com i minúsculo). Valores de enum diferenciam maiúsculas: `EXPENSE` é aceito, `expense` não.
-- **Erros:** sempre no formato `ProblemDetail` (seção 6).
+- **Valores (`amount`, `balance`, `total`, `income`, `expense`, `net`):** número JSON com 2 casas decimais. As respostas sempre trazem 2 casas (`25.50`, `0.00`). O limite de 10 dígitos inteiros vale para o `amount`; os totais somam várias transações e podem passar dele.
+- **Datas (`date`):** formato ISO `AAAA-MM-DD`, por exemplo `2026-12-01`. Meses (`month`) usam `AAAA-MM`, por exemplo `2026-12`.
+- **Parâmetros de consulta:** são opcionais na listagem de transações e obrigatórios nos resumos. Um valor vazio (`?type=`) vale como ausente: na listagem, o filtro não é aplicado; nos resumos, a resposta é `400`. Nomes desconhecidos são ignorados, sem erro (por exemplo, `categoryid`, com i minúsculo). Valores de enum diferenciam maiúsculas: `EXPENSE` é aceito, `expense` não.
+- **Erros:** sempre no formato `ProblemDetail` (seção 7).
 
 Códigos de sucesso:
 
@@ -42,8 +42,11 @@ Códigos de sucesso:
 | `PUT`    | `/api/transactions/{id}` | Substitui todos os campos        | 200     |
 | `DELETE` | `/api/transactions/{id}` | Exclui uma transação             | 204     |
 | `GET`    | `/api/balance`           | Saldo do usuário                 | 200     |
+| `GET`    | `/api/summaries/by-category` | Total por categoria num período | 200     |
+| `GET`    | `/api/summaries/by-month` | Receitas, despesas e resultado de cada mês | 200     |
+| `GET`    | `/api/summaries/by-day`  | Receitas, despesas e saldo acumulado de cada dia | 200     |
 
-Além dos códigos de cada endpoint, qualquer requisição pode receber os erros gerais da seção 6.2 (`400` por cabeçalho ou JSON inválido, `405`, `415` e `500`).
+Além dos códigos de cada endpoint, qualquer requisição pode receber os erros gerais da seção 7.2 (`400` por cabeçalho ou JSON inválido, `405`, `415` e `500`).
 
 ## 3. Categorias
 
@@ -365,11 +368,177 @@ Devolve o saldo do usuário: a soma das receitas (`INCOME`) menos a soma das des
 {"balance": 1234.50}
 ```
 
-A listagem de categorias, a listagem de transações e o saldo não verificam se o usuário existe: para um `X-User-Id` sem usuário, devolvem `[]` ou `{"balance": 0.00}`, e não `404`.
+A listagem de categorias, a listagem de transações, o saldo e os resumos não verificam se o usuário existe: para um `X-User-Id` sem usuário, devolvem `[]`, `{"balance": 0.00}` ou, nos resumos por mês e por dia, itens com zeros (seção 6.4), e não `404`.
 
-## 6. Erros
+## 6. Resumos
 
-### 6.1. Formato `ProblemDetail`
+Os resumos somam as transações do usuário num período, para alimentar os gráficos. São três endpoints, todos só de leitura:
+
+| Gráfico                                       | Endpoint       | Como usar                                                                                              |
+| --------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------ |
+| Gastos por categoria                          | `/by-category` | O `total` dos itens com `type` igual a `EXPENSE`.                                                      |
+| Resultado do mês                              | `/by-month`    | `income`, `expense` e `net` de cada mês.                                                               |
+| Evolução do saldo                             | `/by-day`      | O `balance` de cada dia.                                                                               |
+| Gasto acumulado comparado ao mês anterior     | `/by-day`      | O `expense` de cada dia dos dois meses. A API não devolve o gasto acumulado: a tela soma os `expense`. |
+| Calendário de gastos                          | `/by-day`      | O `expense` de cada dia.                                                                               |
+
+**Transações usadas nos exemplos.** Os três endpoints abaixo respondem com base nas mesmas transações:
+
+| `date`       | Categoria        | `type`    | `amount`  |
+| ------------ | ---------------- | --------- | --------- |
+| `2026-09-30` | Salary (id 21)   | `INCOME`  | `500.00`  |
+| `2026-11-20` | Food (id 20)     | `EXPENSE` | `80.00`   |
+| `2026-12-01` | Food (id 20)     | `EXPENSE` | `25.50`   |
+| `2026-12-03` | Food (id 20)     | `EXPENSE` | `40.00`   |
+| `2026-12-03` | Transport (id 22) | `EXPENSE` | `4.40`    |
+| `2026-12-05` | Salary (id 21)   | `INCOME`  | `1000.00` |
+| `2027-01-02` | Food (id 20)     | `EXPENSE` | `30.00`   |
+
+### 6.1. `GET /api/summaries/by-category`
+
+Soma as transações de cada categoria no período.
+
+**Parâmetros de consulta:**
+
+| Parâmetro   | Tipo | Valores aceitos | Regra                                                                        |
+| ----------- | ---- | --------------- | ---------------------------------------------------------------------------- |
+| `startDate` | data | `AAAA-MM-DD`    | Obrigatório. Primeiro dia do período, inclusive. Não pode ser depois de `endDate`. |
+| `endDate`   | data | `AAAA-MM-DD`    | Obrigatório. Último dia do período, inclusive.                               |
+
+O período pode ter até 366 dias, contando os dois extremos.
+
+```http
+GET /api/summaries/by-category?startDate=2026-12-01&endDate=2026-12-31
+X-User-Id: 1
+```
+
+**Resposta (lista de `CategoryTotalResponse`):** `200 OK`.
+
+```json
+[
+  {"categoryId": 20, "categoryName": "Food", "type": "EXPENSE", "total": 65.50},
+  {"categoryId": 22, "categoryName": "Transport", "type": "EXPENSE", "total": 4.40},
+  {"categoryId": 21, "categoryName": "Salary", "type": "INCOME", "total": 1000.00}
+]
+```
+
+- Só aparecem categorias com transações no período. Sem transações, devolve `[]`.
+- O `total` é sempre positivo, inclusive nas despesas: quem diz se o valor entra ou sai é o `type`.
+
+**Ordem:** `type` (`EXPENSE` antes de `INCOME`), depois `total` desc e, no empate, `categoryId` asc.
+
+**Erros:** `400` por período inválido (seção 6.4).
+
+### 6.2. `GET /api/summaries/by-month`
+
+Soma as receitas e as despesas de cada mês do período.
+
+**Parâmetros de consulta:**
+
+| Parâmetro    | Tipo | Valores aceitos | Regra                                                                          |
+| ------------ | ---- | --------------- | ------------------------------------------------------------------------------ |
+| `startMonth` | mês  | `AAAA-MM`       | Obrigatório. Primeiro mês do período, inclusive. Não pode ser depois de `endMonth`. |
+| `endMonth`   | mês  | `AAAA-MM`       | Obrigatório. Último mês do período, inclusive.                                 |
+
+O período pode ter até 24 meses, contando os dois extremos. Cada mês entra inteiro, do primeiro ao último dia.
+
+```http
+GET /api/summaries/by-month?startMonth=2026-10&endMonth=2026-12
+X-User-Id: 1
+```
+
+**Resposta (lista de `MonthlyTotalResponse`):** `200 OK`.
+
+```json
+[
+  {"month": "2026-10", "income": 0.00, "expense": 0.00, "net": 0.00},
+  {"month": "2026-11", "income": 0.00, "expense": 80.00, "net": -80.00},
+  {"month": "2026-12", "income": 1000.00, "expense": 69.90, "net": 930.10}
+]
+```
+
+- Há sempre um item por mês do período. Meses sem transações vêm com zeros.
+- `income` e `expense` nunca são negativos.
+- `net` é `income` menos `expense` **só daquele mês**: não acumula os meses anteriores e pode ser negativo. No exemplo, os `-80.00` de novembro não entram no `net` de dezembro.
+
+**Ordem:** `month` asc.
+
+**Erros:** `400` por período inválido (seção 6.4).
+
+### 6.3. `GET /api/summaries/by-day`
+
+Soma as receitas e as despesas de cada dia do período e mostra o saldo ao fim de cada dia.
+
+**Parâmetros de consulta:** `startDate` e `endDate`, com as mesmas regras do `/by-category` (seção 6.1): obrigatórios, inclusivos e com até 366 dias.
+
+```http
+GET /api/summaries/by-day?startDate=2026-12-01&endDate=2026-12-05
+X-User-Id: 1
+```
+
+**Resposta (lista de `DailySummaryResponse`):** `200 OK`.
+
+```json
+[
+  {"date": "2026-12-01", "income": 0.00, "expense": 25.50, "balance": 394.50},
+  {"date": "2026-12-02", "income": 0.00, "expense": 0.00, "balance": 394.50},
+  {"date": "2026-12-03", "income": 0.00, "expense": 44.40, "balance": 350.10},
+  {"date": "2026-12-04", "income": 0.00, "expense": 0.00, "balance": 350.10},
+  {"date": "2026-12-05", "income": 1000.00, "expense": 0.00, "balance": 1350.10}
+]
+```
+
+- Há sempre um item por dia do período. Dias sem transações vêm com `income` e `expense` iguais a zero.
+- `income` e `expense` são só daquele dia e nunca são negativos.
+- `balance` é **acumulado**: soma todo o histórico do usuário até o fim daquele dia, inclusive as transações anteriores ao `startDate`. Nos dias sem transações, repete o saldo do dia anterior. Pode ser negativo.
+
+No exemplo, o saldo antes de 1º de dezembro é `420.00` (`500.00` de setembro menos `80.00` de novembro). Com os `25.50` do dia 1º, o primeiro `balance` é `394.50`.
+
+**Diferença para o `GET /api/balance`:** o `balance` do `/by-day` para no dia do item; o do `/api/balance` soma todas as transações, inclusive as posteriores ao `endDate`. Com as transações do exemplo, o último item do `/by-day` tem `1350.10`, e o `/api/balance` devolve `1320.10`, porque desconta também os `30.00` de `2027-01-02`.
+
+**Ordem:** `date` asc.
+
+**Erros:** `400` por período inválido (seção 6.4).
+
+### 6.4. Erros e casos especiais
+
+Todos os erros de período são `400`, com o `detail` `Validation failed for one or more fields` e a lista `errors`:
+
+| Quando                                                                      | `field`             | `message`                                                                                      |
+| --------------------------------------------------------------------------- | ------------------- | ---------------------------------------------------------------------------------------------- |
+| Parâmetro ausente ou vazio (`?startDate=`).                                 | O nome do parâmetro | Mensagem do Bean Validation, como `must not be null`.                                          |
+| O valor não converte: data ou mês inválido ou em outro formato.             | O nome do parâmetro | `invalid value`                                                                                |
+| O início é depois do fim.                                                   | `periodValid`       | `startDate must not be after endDate` ou, no `/by-month`, `startMonth must not be after endMonth` |
+| O período passa do limite.                                                  | `periodWithinLimit` | `period must not exceed 366 days` ou, no `/by-month`, `period must not exceed 24 months`       |
+
+`periodValid` e `periodWithinLimit` não são parâmetros: os nomes vêm das regras que comparam o início e o fim. Um período invertido gera só o erro `periodValid`, nunca os dois.
+
+Exemplo, para `GET /api/summaries/by-month?startMonth=2025-01&endMonth=2027-01` (25 meses):
+
+```json
+{
+  "detail": "Validation failed for one or more fields",
+  "status": 400,
+  "title": "Bad Request",
+  "errors": [
+    {"field": "periodWithinLimit", "message": "period must not exceed 24 months"}
+  ]
+}
+```
+
+Como na listagem de transações (seção 4.2), um erro de conversão esconde os erros de validação: `?startDate=abc`, sem `endDate`, devolve só o erro de `startDate`.
+
+**Usuário inexistente:** os resumos não verificam se o usuário existe. Para um `X-User-Id` sem usuário, o `/by-category` devolve `[]`, e o `/by-month` e o `/by-day` devolvem todos os itens do período com zeros, inclusive no `net` e no `balance`.
+
+**Limitações conhecidas:**
+
+- **Cabeçalhos HTTP também preenchem os parâmetros.** Um cabeçalho chamado `endDate`, por exemplo, vale como o parâmetro que faltou na URL. É o mesmo comportamento descrito na seção 4.2, registrado na [issue #22](https://github.com/KaikyPr/moneypolio/issues/22), e não deve ser usado.
+- **Datas fora do intervalo do PostgreSQL e anos com sinal.** Valores como `+999999999-12-31` passam pela validação, mas o banco não os aceita, e a resposta é `500` em vez de `400`. Está registrado na [issue #21](https://github.com/KaikyPr/moneypolio/issues/21).
+- **Gravação simultânea à leitura do `/by-day`.** O saldo anterior e as somas por dia vêm de duas consultas. Uma transação gravada entre elas pode causar uma diferença momentânea no `balance`, corrigida na leitura seguinte.
+
+## 7. Erros
+
+### 7.1. Formato `ProblemDetail`
 
 Todo erro tem `Content-Type: application/problem+json` e segue o formato `ProblemDetail` (RFC 9457):
 
@@ -406,11 +575,11 @@ Exemplo de erro de validação (`400`), num `POST /api/transactions` sem `catego
 ```
 
 - A lista `errors` traz todos os campos inválidos de uma vez, ordenados pelo nome do campo (e, no mesmo campo, pela mensagem), para que a resposta seja sempre a mesma.
-- O texto de `message` vem do Bean Validation e segue o idioma do cabeçalho `Accept-Language`. Sem esse cabeçalho, usa o idioma da JVM; numa máquina em português, por exemplo, `"não deve estar em branco"`. Os exemplos acima usam `Accept-Language: en`. Duas mensagens dos parâmetros de consulta são fixas e não mudam com o idioma: `invalid value` e `startDate must not be after endDate`.
+- O texto de `message` vem do Bean Validation e segue o idioma do cabeçalho `Accept-Language`. Sem esse cabeçalho, usa o idioma da JVM; numa máquina em português, por exemplo, `"não deve estar em branco"`. Os exemplos acima usam `Accept-Language: en`. Cinco mensagens dos parâmetros de consulta são fixas e não mudam com o idioma: `invalid value`, `startDate must not be after endDate`, `startMonth must not be after endMonth`, `period must not exceed 366 days` e `period must not exceed 24 months`.
 - No corpo JSON, um valor que não converte (`type` desconhecido, `date` fora do formato) ou um JSON malformado não gera a lista `errors`, só o `detail`. O mesmo vale para o `X-User-Id` ausente ou não numérico e para o `id` da URL não numérico.
 - Nos parâmetros de consulta, um valor que não converte responde como um erro de validação: tem a lista `errors`, com `message` igual a `invalid value`.
 
-### 6.2. Tabela de erros
+### 7.2. Tabela de erros
 
 | Código | Causa                                                                                                     | Exemplo de `detail`                                                    |
 | ------ | --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |

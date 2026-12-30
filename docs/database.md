@@ -139,12 +139,12 @@ Além dos índices criados automaticamente, a tabela `transactions` tem dois ín
 
 | Índice                          | Colunas           | Consultas atendidas                                                                                      | Métodos de repository                                                                          |
 | ------------------------------- | ----------------- | -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `idx_transactions_user_id_date` | `(user_id, date)` | Listar as transações de um usuário, filtrar por período e ordenar por data; calcular o saldo do usuário. | `TransactionRepository.findFilteredByUserId`, `TransactionRepository.calculateBalanceByUserId` |
+| `idx_transactions_user_id_date` | `(user_id, date)` | Listar as transações de um usuário, filtrar por período e ordenar por data; calcular o saldo do usuário; somar por categoria, mês e dia num período; calcular o saldo anterior a uma data. | `TransactionRepository.findFilteredByUserId`, `TransactionRepository.calculateBalanceByUserId`, `TransactionRepository.sumByCategoryByUserId`, `TransactionRepository.sumByMonthByUserId`, `TransactionRepository.sumByDayByUserId`, `TransactionRepository.calculateBalanceBeforeDateByUserId` |
 | `idx_transactions_category_id`  | `(category_id)`   | Buscar as transações de uma categoria e verificar se uma categoria tem transações antes de excluí-la.     | `TransactionRepository.existsByUserIdAndCategoryId`                                            |
 
 `PRIMARY KEY` e `UNIQUE` já criam um índice sozinhos. Por isso não há índices extras para `id`, para `users.email` nem para `categories (user_id, name, type)`. Esse último também atende às consultas de categorias por usuário (`CategoryRepository.findByUserIdOrderByNameAscTypeAsc` e `CategoryRepository.existsByUserIdAndNameAndType`), porque `user_id` é a primeira coluna do índice. As buscas por id (`findByIdAndUserId` e `UserRepository.findById`) usam a chave primária.
 
-Os filtros por período e por categoria ficam no `TransactionRepository.findFilteredByUserId`, que sempre filtra por `user_id`. O índice `(user_id, date)` atende à listagem e ao filtro por período. No filtro por categoria, a escolha do índice depende do planejador do PostgreSQL e não foi medida.
+Os filtros por período e por categoria ficam no `TransactionRepository.findFilteredByUserId`, que sempre filtra por `user_id`. O índice `(user_id, date)` atende à listagem e ao filtro por período. No filtro por categoria, a escolha do índice depende do planejador do PostgreSQL e não foi medida. O desempenho das consultas dos resumos também não foi medido.
 
 ## 7. Convenção de nomes
 
@@ -184,6 +184,20 @@ O acesso às tabelas é feito pelos repositories do pacote `repository`.
 - Transações `INCOME` somam o `amount`.
 - Transações `EXPENSE` subtraem o `amount`.
 - Sem transações, o saldo é `0`: a soma usa `COALESCE(..., 0)` e nunca devolve `null`.
+
+**Resumos.** Quatro consultas do `TransactionRepository` alimentam o `SummaryService`:
+
+| Consulta                             | Agrupa por             | Soma                                                         |
+| ------------------------------------ | ---------------------- | ------------------------------------------------------------ |
+| `sumByCategoryByUserId`              | Categoria              | O `amount` das transações da categoria no período.           |
+| `sumByMonthByUserId`                 | Ano e mês da `date`    | Receitas e despesas do mês, em duas somas separadas.         |
+| `sumByDayByUserId`                   | `date`                 | Receitas e despesas do dia, em duas somas separadas.         |
+| `calculateBalanceBeforeDateByUserId` | Não agrupa             | Receitas menos despesas de todo o histórico antes de uma data. |
+
+- **Período:** é filtrado por intervalo de `date`, nunca por `YEAR()` ou `MONTH()` no `WHERE`, para permitir o uso do índice `(user_id, date)`. No resumo por mês, as duas funções aparecem só no `SELECT`, no `GROUP BY` e no `ORDER BY`.
+- **Dias e meses vazios:** o `GROUP BY` não cria linhas para eles. Quem preenche com zeros é o `SummaryService`, que também acumula o saldo dia a dia.
+- **Saldo anterior:** usa `date` estritamente menor que o início do período, porque o primeiro dia já está em `sumByDayByUserId` e contaria duas vezes. Nessa consulta, o `COALESCE` é indispensável: sem `GROUP BY`, ela sempre devolve uma linha, e sem transações anteriores o `SUM` seria `null`.
+- **Duas consultas no resumo por dia:** o saldo anterior e as somas por dia são lidos em consultas separadas, sem `REPEATABLE READ`. No nível padrão do PostgreSQL, o `READ COMMITTED`, cada consulta vê os dados do momento em que ela começa, mesmo dentro da mesma transação do banco. Uma gravação entre as duas pode causar uma diferença momentânea no saldo, corrigida na leitura seguinte. É uma limitação aceita no MVP.
 
 **Isolamento.** Em `CategoryRepository` e `TransactionRepository`, todo método de leitura recebe o id do usuário autenticado e filtra por `user_id`. Não existem métodos sem esse filtro, como `findById` ou `findAll`. `save` e `delete` só recebem entities carregadas por uma consulta filtrada ou criadas com o usuário autenticado como dono. Além de `save` e `delete`, o único método sem `UserId` é o `CategoryRepository.flush()`, que não lê dados. Ele serve às reservas da renomeação e da exclusão de categoria, descritas abaixo.
 
