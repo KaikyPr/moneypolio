@@ -5,6 +5,9 @@ import com.kaikypr.moneypolio.entity.Transaction;
 import com.kaikypr.moneypolio.entity.TransactionType;
 import com.kaikypr.moneypolio.entity.User;
 import com.kaikypr.moneypolio.repository.CategoryTotal;
+import com.kaikypr.moneypolio.repository.MonthlyTotal;
+import org.assertj.core.api.ListAssert;
+import org.assertj.core.api.recursive.comparison.RecursiveComparisonConfiguration;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
@@ -15,6 +18,7 @@ import org.springframework.context.annotation.Import;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -65,6 +69,51 @@ class SummaryServiceIntegrationTest {
                 total(salaryA, "1000.00"));
         assertThat(summaryService.totalsByCategory(userB.getId(), DECEMBER)).containsExactly(
                 total(foodB, "7.30"));
+    }
+
+    @Test
+    void totalsByMonthReturnsOnlyTheMonthsOfTheUserAndZerosWhereOnlyTheOtherHasTransactions() {
+        User userA = persistUser("User A");
+        User userB = persistUser("User B");
+        Category salaryA = persistCategory("Salary", TransactionType.INCOME, userA);
+        Category foodA = persistCategory("Food", TransactionType.EXPENSE, userA);
+        Category salaryB = persistCategory("Salary", TransactionType.INCOME, userB);
+        Category foodB = persistCategory("Food", TransactionType.EXPENSE, userB);
+        // November: only B has transactions
+        persistTransaction("300.00", NOV_30, salaryB);
+        persistTransaction("0.70", NOV_30, foodB);
+        // December: both, with a repeated amount for each one
+        persistTransaction("1000.00", DAY_1, salaryA);
+        persistTransaction("25.50", DAY_1, foodA);
+        persistTransaction("25.50", DEC_31, foodA);
+        persistTransaction("7.00", DAY_1, foodB);
+        persistTransaction("7.00", DEC_31, foodB);
+        // Outside the period, for both users
+        persistTransaction("5000.00", LocalDate.of(2026, 10, 31), salaryA);
+        persistTransaction("6000.00", LocalDate.of(2027, 1, 1), salaryB);
+        entityManager.flush();
+        entityManager.clear();
+
+        MonthPeriod novemberToDecember = new MonthPeriod(YearMonth.of(2026, 11), YearMonth.of(2026, 12));
+
+        assertThatMonths(userA, novemberToDecember).containsExactly(
+                month("2026-11", "0", "0"),
+                month("2026-12", "1000.00", "51.00"));
+        assertThatMonths(userB, novemberToDecember).containsExactly(
+                month("2026-11", "300.00", "0.70"),
+                month("2026-12", "0", "14.00"));
+    }
+
+    /** Compares every field, with BigDecimal by value: 0 and 0.00 are the same here. */
+    private ListAssert<MonthlyTotal> assertThatMonths(User user, MonthPeriod period) {
+        return assertThat(summaryService.totalsByMonth(user.getId(), period))
+                .usingRecursiveFieldByFieldElementComparator(RecursiveComparisonConfiguration.builder()
+                        .withComparatorForType(BigDecimal::compareTo, BigDecimal.class)
+                        .build());
+    }
+
+    private static MonthlyTotal month(String month, String income, String expense) {
+        return new MonthlyTotal(YearMonth.parse(month), new BigDecimal(income), new BigDecimal(expense));
     }
 
     private static CategoryTotal total(Category category, String total) {

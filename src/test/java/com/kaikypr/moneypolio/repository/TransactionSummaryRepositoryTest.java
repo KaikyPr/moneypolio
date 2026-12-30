@@ -4,6 +4,8 @@ import com.kaikypr.moneypolio.entity.Category;
 import com.kaikypr.moneypolio.entity.Transaction;
 import com.kaikypr.moneypolio.entity.TransactionType;
 import com.kaikypr.moneypolio.entity.User;
+import org.assertj.core.api.ListAssert;
+import org.assertj.core.api.recursive.comparison.RecursiveComparisonConfiguration;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
@@ -13,6 +15,7 @@ import org.springframework.boot.jpa.test.autoconfigure.TestEntityManager;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.util.List;
 import java.util.UUID;
 
@@ -22,8 +25,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Repository test for the summary queries of TransactionRepository against the real PostgreSQL database.
  *
  * "Transaction" is com.kaikypr.moneypolio.entity.Transaction (explicit import above).
- * Totals are compared with new BigDecimal("...") by equals, so the test also checks the scale:
+ * Category totals are compared with new BigDecimal("...") by equals, so the test also checks the scale:
  * a SUM of NUMERIC(12,2) comes back with 2 decimals.
+ * Monthly totals are compared by value (compareTo): a zero may come as 0 instead of 0.00, and the DTO
+ * is what guarantees the 2 decimals.
  */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = Replace.NONE)
@@ -181,6 +186,175 @@ class TransactionSummaryRepositoryTest {
         assertThat(sumDecember(userB)).containsExactly(total(foodB, "70.25"), total(salaryB, "3000.00"));
     }
 
+    // ---------- sumByMonthByUserId ----------
+
+    @Test
+    void sumsIncomeAndExpenseOfTheSameMonthInOneRow() {
+        User userA = persistUser("User A");
+        Category salaryA = persistCategory("Salary", TransactionType.INCOME, userA);
+        Category foodA = persistCategory("Food", TransactionType.EXPENSE, userA);
+        persistTransaction("1000.00", DAY_1, salaryA);
+        persistTransaction("69.90", DAY_5, foodA);
+        flushAndClear();
+
+        assertThatMonths(userA, DAY_1, DEC_31).containsExactly(month("2026-12", "1000.00", "69.90"));
+    }
+
+    @Test
+    void sumsRepeatedIncomesAndRepeatedExpensesOfTheSameMonthEveryTime() {
+        User userA = persistUser("User A");
+        Category salaryA = persistCategory("Salary", TransactionType.INCOME, userA);
+        Category foodA = persistCategory("Food", TransactionType.EXPENSE, userA);
+        // SUM(DISTINCT ...) would count each repeated amount only once: 500.00 and 10.00
+        persistTransaction("500.00", DAY_1, salaryA);
+        persistTransaction("500.00", DAY_5, salaryA);
+        persistTransaction("10.00", DAY_1, foodA);
+        persistTransaction("10.00", DAY_5, foodA);
+        flushAndClear();
+
+        assertThatMonths(userA, DAY_1, DEC_31).containsExactly(month("2026-12", "1000.00", "20.00"));
+    }
+
+    @Test
+    void sumsTheMonthWithExactCents() {
+        User userA = persistUser("User A");
+        Category salaryA = persistCategory("Salary", TransactionType.INCOME, userA);
+        Category foodA = persistCategory("Food", TransactionType.EXPENSE, userA);
+        // 0.10 + 0.20 + 0.70 would not be exact with double
+        for (Category category : List.of(salaryA, foodA)) {
+            persistTransaction("0.10", DAY_1, category);
+            persistTransaction("0.20", DAY_5, category);
+            persistTransaction("0.70", DAY_5, category);
+        }
+        flushAndClear();
+
+        assertThatMonths(userA, DAY_1, DEC_31).containsExactly(month("2026-12", "1.00", "1.00"));
+    }
+
+    @Test
+    void sumsAllTheCategoriesOfTheSameTypeInTheMonth() {
+        User userA = persistUser("User A");
+        Category salaryA = persistCategory("Salary", TransactionType.INCOME, userA);
+        Category freelanceA = persistCategory("Freelance", TransactionType.INCOME, userA);
+        Category foodA = persistCategory("Food", TransactionType.EXPENSE, userA);
+        Category travelA = persistCategory("Travel", TransactionType.EXPENSE, userA);
+        persistTransaction("1000.00", DAY_1, salaryA);
+        persistTransaction("200.00", DAY_5, freelanceA);
+        persistTransaction("30.00", DAY_1, foodA);
+        persistTransaction("4.00", DAY_5, travelA);
+        flushAndClear();
+
+        assertThatMonths(userA, DAY_1, DEC_31).containsExactly(month("2026-12", "1200.00", "34.00"));
+    }
+
+    @Test
+    void keepsTheSameMonthOfDifferentYearsApartWithTheOldestYearFirst() {
+        User userA = persistUser("User A");
+        Category foodA = persistCategory("Food", TransactionType.EXPENSE, userA);
+        // Saved newest first. January 2026 also proves that the year is ordered before the month
+        persistTransaction("4.00", DAY_1, foodA);
+        persistTransaction("2.00", LocalDate.of(2026, 1, 15), foodA);
+        persistTransaction("1.00", LocalDate.of(2025, 12, 15), foodA);
+        flushAndClear();
+
+        assertThatMonths(userA, LocalDate.of(2025, 12, 1), DEC_31).containsExactly(
+                month("2025-12", "0", "1.00"),
+                month("2026-01", "0", "2.00"),
+                month("2026-12", "0", "4.00"));
+    }
+
+    @Test
+    void monthTotalsIncludeTheFirstAndLastDayAndExcludeTheDaysAround() {
+        User userA = persistUser("User A");
+        Category foodA = persistCategory("Food", TransactionType.EXPENSE, userA);
+        persistTransaction("1000.00", NOV_30, foodA);
+        persistTransaction("1.00", DAY_1, foodA);
+        persistTransaction("20.00", DEC_31, foodA);
+        persistTransaction("300.00", JAN_1, foodA);
+        flushAndClear();
+
+        assertThatMonths(userA, DAY_1, DEC_31).containsExactly(month("2026-12", "0", "21.00"));
+    }
+
+    @Test
+    void returnsZeroAndNeverNullForTheTypeMissingInTheMonth() {
+        User userA = persistUser("User A");
+        Category salaryA = persistCategory("Salary", TransactionType.INCOME, userA);
+        Category foodA = persistCategory("Food", TransactionType.EXPENSE, userA);
+        persistTransaction("50.00", NOV_30, foodA);
+        persistTransaction("80.00", DAY_1, salaryA);
+        flushAndClear();
+
+        assertThatMonths(userA, NOV_30, DEC_31).containsExactly(
+                month("2026-11", "0", "50.00"),
+                month("2026-12", "80.00", "0"));
+    }
+
+    @Test
+    void hasNoRowForAMonthWithoutTransactions() {
+        User userA = persistUser("User A");
+        Category foodA = persistCategory("Food", TransactionType.EXPENSE, userA);
+        persistTransaction("5.00", NOV_30, foodA);
+        persistTransaction("7.00", JAN_1, foodA);
+        flushAndClear();
+
+        // December is in the period but has no row: GROUP BY only creates groups from existing rows
+        assertThatMonths(userA, NOV_30, JAN_1).containsExactly(
+                month("2026-11", "0", "5.00"),
+                month("2027-01", "0", "7.00"));
+    }
+
+    @Test
+    void returnsNoMonthsForUserWithoutTransactionsEvenWhenAnotherUserHasThem() {
+        User userA = persistUser("User A");
+        User userB = persistUser("User B");
+        persistCategory("Food", TransactionType.EXPENSE, userA);
+        Category foodB = persistCategory("Food", TransactionType.EXPENSE, userB);
+        persistTransaction("20.00", DAY_1, foodB);
+        flushAndClear();
+
+        assertThatMonths(userA, DAY_1, DEC_31).isEmpty();
+        // The period really has data: A gets nothing because of the user filter
+        assertThatMonths(userB, DAY_1, DEC_31).containsExactly(month("2026-12", "0", "20.00"));
+    }
+
+    @Test
+    void returnsNoMonthsForNullUserId() {
+        User userA = persistUser("User A");
+        Category foodA = persistCategory("Food", TransactionType.EXPENSE, userA);
+        persistTransaction("10.00", DAY_1, foodA);
+        flushAndClear();
+
+        assertThat(transactionRepository.sumByMonthByUserId(null, DAY_1, DEC_31)).isEmpty();
+    }
+
+    @Test
+    void neverMixesTheMonthsOfTwoUsers() {
+        User userA = persistUser("User A");
+        User userB = persistUser("User B");
+        Category salaryA = persistCategory("Salary", TransactionType.INCOME, userA);
+        Category foodA = persistCategory("Food", TransactionType.EXPENSE, userA);
+        Category salaryB = persistCategory("Salary", TransactionType.INCOME, userB);
+        Category foodB = persistCategory("Food", TransactionType.EXPENSE, userB);
+        // Same months and dates; only the amounts differ
+        persistTransaction("100.00", NOV_30, salaryA);
+        persistTransaction("10.00", NOV_30, foodA);
+        persistTransaction("200.00", DAY_1, salaryA);
+        persistTransaction("20.00", DAY_1, foodA);
+        persistTransaction("3000.00", NOV_30, salaryB);
+        persistTransaction("0.30", NOV_30, foodB);
+        persistTransaction("4000.00", DAY_1, salaryB);
+        persistTransaction("0.40", DAY_1, foodB);
+        flushAndClear();
+
+        assertThatMonths(userA, NOV_30, DEC_31).containsExactly(
+                month("2026-11", "100.00", "10.00"),
+                month("2026-12", "200.00", "20.00"));
+        assertThatMonths(userB, NOV_30, DEC_31).containsExactly(
+                month("2026-11", "3000.00", "0.30"),
+                month("2026-12", "4000.00", "0.40"));
+    }
+
     // ---------- helpers ----------
 
     private List<CategoryTotal> sumDecember(User user) {
@@ -189,6 +363,18 @@ class TransactionSummaryRepositoryTest {
 
     private static CategoryTotal total(Category category, String total) {
         return new CategoryTotal(category.getId(), category.getName(), category.getType(), new BigDecimal(total));
+    }
+
+    /** Compares every field, with BigDecimal by value: 0 and 0.00 are the same here. */
+    private ListAssert<MonthlyTotal> assertThatMonths(User user, LocalDate startDate, LocalDate endDate) {
+        return assertThat(transactionRepository.sumByMonthByUserId(user.getId(), startDate, endDate))
+                .usingRecursiveFieldByFieldElementComparator(RecursiveComparisonConfiguration.builder()
+                        .withComparatorForType(BigDecimal::compareTo, BigDecimal.class)
+                        .build());
+    }
+
+    private static MonthlyTotal month(String month, String income, String expense) {
+        return new MonthlyTotal(YearMonth.parse(month), new BigDecimal(income), new BigDecimal(expense));
     }
 
     private User persistUser(String name) {

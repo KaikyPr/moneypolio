@@ -2,7 +2,9 @@ package com.kaikypr.moneypolio.controller;
 
 import com.kaikypr.moneypolio.entity.TransactionType;
 import com.kaikypr.moneypolio.repository.CategoryTotal;
+import com.kaikypr.moneypolio.repository.MonthlyTotal;
 import com.kaikypr.moneypolio.service.DatePeriod;
+import com.kaikypr.moneypolio.service.MonthPeriod;
 import com.kaikypr.moneypolio.service.SummaryService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -16,6 +18,7 @@ import org.springframework.test.web.servlet.ResultActions;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.util.List;
 
 import static org.hamcrest.Matchers.contains;
@@ -41,6 +44,10 @@ class SummaryControllerTest {
     private static final String DECEMBER_QUERY = "startDate=2026-12-01&endDate=2026-12-31";
     private static final DatePeriod DECEMBER =
             new DatePeriod(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31));
+
+    private static final String BY_MONTH_URL = "/api/summaries/by-month";
+    private static final String NOV_TO_DEC_QUERY = "startMonth=2026-11&endMonth=2026-12";
+    private static final MonthPeriod NOV_TO_DEC = new MonthPeriod(YearMonth.of(2026, 11), YearMonth.of(2026, 12));
 
     @Autowired
     private MockMvc mockMvc;
@@ -163,11 +170,124 @@ class SummaryControllerTest {
         verifyNoInteractions(summaryService);
     }
 
+    // ---------- GET by-month ----------
+
+    @Test
+    void byMonthReturns200WithTheMonthsInTheServiceOrderAndTwoDecimals() throws Exception {
+        // Scales 0, 1 and 2: every value must be answered with 2 decimals
+        when(summaryService.totalsByMonth(1L, NOV_TO_DEC)).thenReturn(List.of(
+                new MonthlyTotal(YearMonth.of(2026, 11), BigDecimal.ZERO, new BigDecimal("4.4")),
+                new MonthlyTotal(YearMonth.of(2026, 12), new BigDecimal("1000"), new BigDecimal("69.90"))));
+
+        getByMonth(NOV_TO_DEC_QUERY)
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(content().string("["
+                        + "{\"month\":\"2026-11\",\"income\":0.00,\"expense\":4.40,\"net\":-4.40},"
+                        + "{\"month\":\"2026-12\",\"income\":1000.00,\"expense\":69.90,\"net\":930.10}"
+                        + "]"));
+
+        verify(summaryService).totalsByMonth(1L, NOV_TO_DEC);
+    }
+
+    @Test
+    void byMonthAcceptsAPeriodOf24Months() throws Exception {
+        getByMonth("startMonth=2025-01&endMonth=2026-12").andExpect(status().isOk());
+
+        verify(summaryService).totalsByMonth(1L, new MonthPeriod(YearMonth.of(2025, 1), YearMonth.of(2026, 12)));
+    }
+
+    @Test
+    void byMonthReturns400ForAPeriodOf25Months() throws Exception {
+        expectSingleFieldError(getByMonth("startMonth=2025-01&endMonth=2027-01"),
+                "periodWithinLimit", "period must not exceed 24 months");
+    }
+
+    @Test
+    void byMonthAcceptsAPeriodOfASingleMonth() throws Exception {
+        getByMonth("startMonth=2026-12&endMonth=2026-12").andExpect(status().isOk());
+
+        verify(summaryService).totalsByMonth(1L, new MonthPeriod(YearMonth.of(2026, 12), YearMonth.of(2026, 12)));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            // Inverted by one month, and by more than 24 months: only one error either way
+            "startMonth=2026-12&endMonth=2026-11",
+            "startMonth=2029-12&endMonth=2026-11"
+    })
+    void byMonthReportsOnlyPeriodValidWhenThePeriodIsInverted(String query) throws Exception {
+        expectSingleFieldError(getByMonth(query), "periodValid", "startMonth must not be after endMonth");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "endMonth=2026-12, startMonth",
+            "startMonth=2026-11, endMonth",
+            // An empty value counts as absent
+            "startMonth=&endMonth=2026-12, startMonth",
+            "startMonth=2026-11&endMonth=, endMonth"
+    })
+    void byMonthReturns400WhenAMonthIsMissingOrEmpty(String query, String field) throws Exception {
+        expectSingleFieldError(getByMonth(query), field, "must not be null");
+    }
+
+    @Test
+    void byMonthReturns400ReportingBothMonthsWhenBothAreMissing() throws Exception {
+        expectValidationProblem(getByMonth(""))
+                .andExpect(jsonPath("$.errors[*].field", contains("endMonth", "startMonth")))
+                .andExpect(jsonPath("$.errors[*].message", contains("must not be null", "must not be null")));
+
+        verifyNoInteractions(summaryService);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            // Short English formats (Accept-Language: en): only yyyy-MM is accepted
+            "startMonth=12/01/26&endMonth=2026-12, startMonth",
+            "startMonth=2026-11&endMonth=12/01/26, endMonth",
+            "startMonth=12/26&endMonth=2026-12, startMonth",
+            "startMonth=2026-11&endMonth=12/26, endMonth",
+            "startMonth=12/2026&endMonth=2026-12, startMonth",
+            "startMonth=2026-11&endMonth=12/2026, endMonth",
+            // A full date
+            "startMonth=2026-12-01&endMonth=2026-12, startMonth",
+            "startMonth=2026-11&endMonth=2026-12-01, endMonth",
+            "startMonth=2026-13&endMonth=2026-12, startMonth",
+            "startMonth=2026-1&endMonth=2026-12, startMonth",
+            "startMonth=2026-11&endMonth=abc, endMonth"
+    })
+    void byMonthReturns400WhenAMonthCannotBeConverted(String query, String field) throws Exception {
+        expectSingleFieldError(getByMonth(query), field, "invalid value");
+    }
+
+    @Test
+    void byMonthReturns400WithoutTheUserIdHeader() throws Exception {
+        expectProblem(mockMvc.perform(get(BY_MONTH_URL + "?" + NOV_TO_DEC_QUERY)));
+
+        verifyNoInteractions(summaryService);
+    }
+
+    @Test
+    void byMonthReturns400WhenTheUserIdHeaderIsNotNumeric() throws Exception {
+        expectProblem(mockMvc.perform(get(BY_MONTH_URL + "?" + NOV_TO_DEC_QUERY).header(ApiHeaders.USER_ID, "abc")));
+
+        verifyNoInteractions(summaryService);
+    }
+
     // ---------- helpers ----------
 
-    /** Accept-Language is fixed because the Bean Validation messages follow the client's language. */
     private ResultActions getByCategory(String query) throws Exception {
-        return mockMvc.perform(get(BY_CATEGORY_URL + "?" + query)
+        return getAsUser1(BY_CATEGORY_URL, query);
+    }
+
+    private ResultActions getByMonth(String query) throws Exception {
+        return getAsUser1(BY_MONTH_URL, query);
+    }
+
+    /** Accept-Language is fixed because the Bean Validation messages follow the client's language. */
+    private ResultActions getAsUser1(String url, String query) throws Exception {
+        return mockMvc.perform(get(url + "?" + query)
                 .header(ApiHeaders.USER_ID, "1")
                 .header("Accept-Language", "en"));
     }

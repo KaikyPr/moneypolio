@@ -2,6 +2,8 @@ package com.kaikypr.moneypolio.controller;
 
 import com.kaikypr.moneypolio.dto.CategoryTotalResponse;
 import com.kaikypr.moneypolio.dto.DatePeriodRequest;
+import com.kaikypr.moneypolio.dto.MonthPeriodRequest;
+import com.kaikypr.moneypolio.dto.MonthlyTotalResponse;
 import com.kaikypr.moneypolio.service.SummaryService;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -27,6 +29,14 @@ public class SummaryController {
                                                   @Valid @ModelAttribute DatePeriodRequest request) {
         return summaryService.totalsByCategory(userId, request.toPeriod()).stream()
                 .map(CategoryTotalResponse::from)
+                .toList();
+    }
+
+    @GetMapping("/by-month")
+    public List<MonthlyTotalResponse> byMonth(@RequestHeader(ApiHeaders.USER_ID) Long userId,
+                                              @Valid @ModelAttribute MonthPeriodRequest request) {
+        return summaryService.totalsByMonth(userId, request.toPeriod()).stream()
+                .map(MonthlyTotalResponse::from)
                 .toList();
     }
 }

@@ -70,4 +70,33 @@ public interface TransactionRepository extends Repository<Transaction, Long> {
     List<CategoryTotal> sumByCategoryByUserId(@Param("userId") Long userId,
                                               @Param("startDate") LocalDate startDate,
                                               @Param("endDate") LocalDate endDate);
+
+    // Both dates are required and inclusive. The period is filtered by t.date, never by YEAR() or MONTH(),
+    // so the (user_id, date) index can be used.
+    // Year and month are both grouped: MONTH alone would mix December 2025 with December 2026.
+    // Each CASE keeps one type and counts the other as 0, so both sums come in the same row.
+    // Months without transactions have no row here: SummaryService fills them in.
+    @Query("""
+            SELECT new com.kaikypr.moneypolio.repository.MonthlyTotal(
+                YEAR(t.date),
+                MONTH(t.date),
+                COALESCE(SUM(
+                    CASE WHEN t.type = com.kaikypr.moneypolio.entity.TransactionType.INCOME
+                         THEN t.amount
+                         ELSE 0
+                    END), 0),
+                COALESCE(SUM(
+                    CASE WHEN t.type = com.kaikypr.moneypolio.entity.TransactionType.EXPENSE
+                         THEN t.amount
+                         ELSE 0
+                    END), 0))
+            FROM Transaction t
+            WHERE t.user.id = :userId
+              AND t.date BETWEEN :startDate AND :endDate
+            GROUP BY YEAR(t.date), MONTH(t.date)
+            ORDER BY YEAR(t.date) ASC, MONTH(t.date) ASC
+            """)
+    List<MonthlyTotal> sumByMonthByUserId(@Param("userId") Long userId,
+                                          @Param("startDate") LocalDate startDate,
+                                          @Param("endDate") LocalDate endDate);
 }
